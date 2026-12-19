@@ -1,0 +1,55 @@
+name: Build CloudVault v2 (arm64-v8a)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode permanent keystore from Secrets
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "${{ runner.temp }}/cloudvault.jks"
+            echo "KEYSTORE_FILE=${{ runner.temp }}/cloudvault.jks" >> "$GITHUB_ENV"
+            echo "Permanent keystore loaded!"
+          else
+            echo "::warning::KEYSTORE_BASE64 secret not set; falling back to temporary debug key."
+          fi
+
+      - name: Apply CloudVault Patch 1 + Patch 2 and set version v2
+        run: |
+          python3 -c 'import base64,gzip; open("apply_patch2.py","wb").write(gzip.decompress(base64.b64decode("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")))'
+          python3 apply_patch2.py
+          sed -i 's/appVersion = "1.8.1"/appVersion = "v2"/' gradle/libs.versions.toml
+          sed -i 's/appVersionCode = "15"/appVersionCode = "16"/' gradle/libs.versions.toml
+
+      - name: Build single arm64-v8a review APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :android:assembleReview -PwithFfmpegDecoder -Pabi=arm64-v8a --no-daemon
+
+      - name: Publish direct APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cloudvault-v2-arm64-v8a
+          name: CloudVault v2 (arm64-v8a)
+          body: "Single arm64-v8a optimized review APK signed with permanent keystore. Includes Patch 1 + Patch 2, CloudVault display name, Navy-Blue dark theme, removed Favorites/Archived/Transfers rows, and temporary Diagnostics Report in Settings."
+          files: android/build/outputs/apk/review/*arm64-v8a*.apk
