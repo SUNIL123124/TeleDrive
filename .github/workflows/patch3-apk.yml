@@ -38,7 +38,7 @@ jobs:
           python3 patch3_cloudvault.py
           rm -f patch3_cloudvault.py
 
-      - name: Restore keystore
+      - name: Restore permanent keystore
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -47,31 +47,34 @@ jobs:
             echo "ERROR: KEYSTORE_BASE64 secret is missing!"
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/cloudvault-release.jks
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/android/cloudvault-release.jks"
+          ls -lh "$GITHUB_WORKSPACE/android/cloudvault-release.jks"
 
       - name: Build CloudVault v3 APK (arm64-v8a)
         shell: bash
         env:
+          KEYSTORE_FILE: ${{ github.workspace }}/android/cloudvault-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ ! -f "$KEYSTORE_FILE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: One or more keystore env vars are missing!"
+            exit 1
+          fi
           chmod +x gradlew
           ./gradlew :android:assembleReview \
             -Pabi=arm64-v8a \
             -PwithFfmpegDecoder=true \
-            -PreleaseStoreFile="$(pwd)/android/cloudvault-release.jks" \
-            -PreleaseStorePassword="$KEYSTORE_PASSWORD" \
-            -PreleaseKeyAlias="$KEY_ALIAS" \
-            -PreleaseKeyPassword="$KEY_PASSWORD" \
             --no-daemon
 
-      - name: Rename APK to CloudVault_v3_arm64-v8a.apk
+      - name: Rename and verify APK
         shell: bash
         run: |
           APK=$(find android/build/outputs/apk/review -name "*.apk" | head -n 1)
           echo "Found APK: $APK"
           cp "$APK" CloudVault_v3_arm64-v8a.apk
+          keytool -printcert -jarfile CloudVault_v3_arm64-v8a.apk | head -n 15
           ls -lh CloudVault_v3_arm64-v8a.apk
 
       - name: Upload to GitHub Releases
@@ -83,6 +86,7 @@ jobs:
           body: |
             CloudVault v3 (v3 + v5 combined, arm64-v8a)
             - Version: 3.0.0 (code 17)
+            - Signed with permanent keystore (updates smoothly over v2)
             - Screenshots always enabled + dead Block screenshots toggle removed
             - Double-tap -10s / +10s / Pause-Play flash (no emojis, 900 ms)
             - Streaming stays alive during downloads + cancel notification fix
@@ -90,3 +94,4 @@ jobs:
             - Hidden folder biometric/device PIN lock
             - Custom video thumbnail changer in File Info (with instant cache refresh)
             - Deep Navy-Blue theme + Liquid Glass untouched
+ 
