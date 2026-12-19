@@ -1,0 +1,184 @@
+name: Build Patch 1 APK
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: patch1-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Build Patch 1 Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Apply Patch 1 safely
+        run: |
+          python3 - << 'EOF'
+          def replace_exact(path, old, new):
+              with open(path, 'r', encoding='utf-8') as f:
+                  text = f.read()
+              count = text.count(old)
+              assert count == 1, f"ERROR in {path}: expected 1 match, found {count}"
+              with open(path, 'w', encoding='utf-8') as f:
+                  f.write(text.replace(old, new, 1))
+              print(f"OK: {path}")
+
+          # 1. Always allow screenshots (remove FLAG_SECURE)
+          replace_exact(
+              'android/src/main/java/com/drdisagree/teledrive/presentation/MainActivity.kt',
+          """    private fun observeScreenshotProtection() {
+                  lifecycleScope.launch {
+                      repeatOnLifecycle(Lifecycle.State.STARTED) {
+                          settingsRepository.preferences
+                              .map { it.appLockEnabled || it.blockScreenCapture }
+                              .distinctUntilChanged()
+                              .collect { locked ->
+                                  if (locked) {
+                                      window.setFlags(
+                                          WindowManager.LayoutParams.FLAG_SECURE,
+                                          WindowManager.LayoutParams.FLAG_SECURE
+                                      )
+                                  } else {
+                                      window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                  }
+                                  pipController.setSecureWindow(locked)
+                              }
+                      }
+                  }
+              }""",
+          """    private fun observeScreenshotProtection() {
+                  window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                  pipController.setSecureWindow(false)
+              }"""
+          )
+
+          # 2. Keep video/audio streaming while downloading in background
+          replace_exact(
+              'ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/preview/PreviewViewModel.kt',
+          """            ) { latest, transfer ->
+                          val incoming = transfer?.takeIf { it.type.isIncoming }
+                          (latest ?: file) to incoming
+                      }""",
+          """            ) { latest, transfer ->
+                          val target = latest ?: file
+                          val isStreamableMedia =
+                              target.category == FileCategory.VIDEO || target.category == FileCategory.AUDIO
+                          val incoming = transfer?.takeIf { it.type.isIncoming && !isStreamableMedia }
+                          target to incoming
+                      }"""
+          )
+
+          # 3. MX / X Player style double-tap gestures
+          replace_exact(
+              'android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt',
+          """fun PlayerGestureArea(
+              onTap: () -> Unit,
+              onAdjustStart: () -> Unit,
+              dragEnabled: Boolean,
+              chromeVisible: Boolean,
+              modifier: Modifier = Modifier
+          ) {""",
+          """fun PlayerGestureArea(
+              onTap: () -> Unit,
+              onAdjustStart: () -> Unit,
+              dragEnabled: Boolean,
+              chromeVisible: Boolean,
+              onDoubleTapSeek: (Long) -> Unit = {},
+              onDoubleTapTogglePlay: () -> Unit = {},
+              modifier: Modifier = Modifier
+          ) {"""
+          )
+          replace_exact(
+              'android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt',
+          """    val tap by rememberUpdatedState(onTap)
+              val adjustStart by rememberUpdatedState(onAdjustStart)""",
+          """    val tap by rememberUpdatedState(onTap)
+              val adjustStart by rememberUpdatedState(onAdjustStart)
+              val doubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
+              val doubleTapTogglePlay by rememberUpdatedState(onDoubleTapTogglePlay)"""
+          )
+          replace_exact(
+              'android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt',
+          """                .pointerInput(Unit) {
+                              detectTapGestures { tap() }
+                          }""",
+          """                .pointerInput(Unit) {
+                              detectTapGestures(
+                                  onTap = { tap() },
+                                  onDoubleTap = { offset ->
+                                      val width = size.width.toFloat().coerceAtLeast(1f)
+                                      when {
+                                          offset.x < width / 3f -> doubleTapSeek(-10_000L)
+                                          offset.x > width * 2f / 3f -> doubleTapSeek(10_000L)
+                                          else -> doubleTapTogglePlay()
+                                      }
+                                  }
+                              )
+                          }"""
+          )
+
+          # 4. Wire double-tap seek & play/pause to MediaPlayer
+          replace_exact(
+              'android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt',
+          """            PlayerGestureArea(
+                          onTap = {
+                              if (locked) {
+                                  lockHintVisible = !lockHintVisible
+                              } else {
+                                  notifyControls(!visibleControls)
+                              }
+                          },
+                          onAdjustStart = { if (visibleControls) notifyControls(false) },
+                          dragEnabled = !locked && !audioOnly,
+                          chromeVisible = controlsVisible,
+                          modifier = Modifier.matchParentSize()
+                      )""",
+          """            PlayerGestureArea(
+                          onTap = {
+                              if (locked) {
+                                  lockHintVisible = !lockHintVisible
+                              } else {
+                                  notifyControls(!visibleControls)
+                              }
+                          },
+                          onAdjustStart = { if (visibleControls) notifyControls(false) },
+                          dragEnabled = !locked && !audioOnly,
+                          chromeVisible = controlsVisible,
+                          onDoubleTapSeek = { deltaMs ->
+                              if (!locked && player != null) {
+                                  val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
+                                  val duration = player.duration
+                                  player.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
+                              }
+                          },
+                          onDoubleTapTogglePlay = {
+                              if (!locked && player != null) {
+                                  if (player.isPlaying) player.pause() else player.play()
+                              }
+                          },
+                          modifier = Modifier.matchParentSize()
+                      )"""
+          )
+          EOF
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Build FFmpeg audio decoder
+        uses: ./.github/actions/build-ffmpeg-decoder
+
+      - name: Assemble Android debug APK
+        run: ./gradlew :android:assembleDebug -PwithFfmpegDecoder -PsplitAbis=true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TeleDrive-patch1-apk
+          path: android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
