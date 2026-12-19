@@ -50,7 +50,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/android/cloudvault-release.jks"
           ls -lh "$GITHUB_WORKSPACE/android/cloudvault-release.jks"
 
-      - name: Build CloudVault v3 APK (arm64-v8a)
+      - name: Build CloudVault v3 Release APK (arm64-v8a)
         shell: bash
         env:
           KEYSTORE_FILE: ${{ github.workspace }}/android/cloudvault-release.jks
@@ -63,18 +63,19 @@ jobs:
             exit 1
           fi
           chmod +x gradlew
-          ./gradlew :android:assembleReview \
+          ./gradlew :android:assembleRelease \
             -Pabi=arm64-v8a \
             -PwithFfmpegDecoder=true \
             --no-daemon
 
-      - name: Rename and verify APK
+      - name: Rename and verify APK signature
         shell: bash
         run: |
-          APK=$(find android/build/outputs/apk/review -name "*.apk" | head -n 1)
+          APK=$(find android/build/outputs/apk/release -name "*.apk" | head -n 1)
           echo "Found APK: $APK"
           cp "$APK" CloudVault_v3_arm64-v8a.apk
-          keytool -printcert -jarfile CloudVault_v3_arm64-v8a.apk | head -n 15
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs CloudVault_v3_arm64-v8a.apk
           ls -lh CloudVault_v3_arm64-v8a.apk
 
       - name: Upload to GitHub Releases
@@ -86,7 +87,7 @@ jobs:
           body: |
             CloudVault v3 (v3 + v5 combined, arm64-v8a)
             - Version: 3.0.0 (code 17)
-            - Signed with permanent keystore (updates smoothly over v2)
+            - Release build signed with permanent keystore
             - Screenshots always enabled + dead Block screenshots toggle removed
             - Double-tap -10s / +10s / Pause-Play flash (no emojis, 900 ms)
             - Streaming stays alive during downloads + cancel notification fix
@@ -94,3 +95,4 @@ jobs:
             - Hidden folder biometric/device PIN lock
             - Custom video thumbnail changer in File Info (with instant cache refresh)
             - Deep Navy-Blue theme + Liquid Glass untouched
+ 
