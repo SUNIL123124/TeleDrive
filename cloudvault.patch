@@ -1,20 +1,41 @@
+diff --git a/android/src/main/AndroidManifest.xml b/android/src/main/AndroidManifest.xml
+index a78c520..8f92e9c 100644
+--- a/android/src/main/AndroidManifest.xml
++++ b/android/src/main/AndroidManifest.xml
+@@ -9,7 +9,6 @@
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+     <uses-permission
+         android:name="android.permission.READ_EXTERNAL_STORAGE"
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-index badbaba..29d1d87 100644
+index badbaba..bf89cc2 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-@@ -192,16 +192,49 @@ class AndroidThumbnailStore(
+@@ -192,16 +192,99 @@ class AndroidThumbnailStore(
      private suspend fun hasThumbnail(fileId: String): Boolean =
          thumbnailDao.byFileId(fileId)?.let { File(it.path).exists() } == true
  
 -    private fun streamedVideoFrame(source: MediaByteSource): Bitmap? {
-+    private fun streamedVideoFrame(source: MediaByteSource, timeUs: Long? = null): Bitmap? {
++    private fun streamedVideoFrame(
++        source: MediaByteSource,
++        timeUs: Long? = null,
++        exact: Boolean = false
++    ): Bitmap? {
          val retriever = MediaMetadataRetriever()
          return try {
              retriever.setDataSource(ByteSourceMediaDataSource(source))
 -            retriever.frameAtTime?.let(::scaledToFit)
++            val option = if (exact) {
++                MediaMetadataRetriever.OPTION_CLOSEST
++            } else {
++                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
++            }
 +            val raw = if (timeUs != null) {
-+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-+                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
++                retriever.getFrameAtTime(timeUs, option)
++                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
 +                    ?: retriever.frameAtTime
 +            } else {
 +                retriever.frameAtTime
@@ -25,36 +46,77 @@ index badbaba..29d1d87 100644
          }
      }
  
-+    override suspend fun extractVideoFrameBytes(fileId: String, positionMs: Long): ByteArray? =
-+        withContext(Dispatchers.IO) {
-+            val entity = fileDao.byId(fileId) ?: return@withContext null
-+            val timeUs = positionMs.coerceAtLeast(0L) * 1000L
-+            val localFile = entity.localPath?.let { File(it) }?.takeIf { it.exists() }
-+            val frame = if (localFile != null) {
++    override suspend fun videoDurationMs(fileId: String): Long? = withContext(Dispatchers.IO) {
++        val entity = fileDao.byId(fileId) ?: return@withContext null
++        entity.durationMs?.takeIf { it > 0L }?.let { return@withContext it }
++        val localFile = entity.localPath?.let { File(it) }?.takeIf { it.exists() }
++        if (localFile != null) {
++            val retriever = MediaMetadataRetriever()
++            try {
++                retriever.setDataSource(localFile.absolutePath)
++                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
++                    ?.toLongOrNull()
++                    ?.takeIf { it > 0L }
++            } catch (_: Throwable) {
++                null
++            } finally {
++                runCatching { retriever.release() }
++            }
++        } else {
++            streamedFrameSource.grab(entity) { source ->
 +                val retriever = MediaMetadataRetriever()
 +                try {
-+                    retriever.setDataSource(localFile.absolutePath)
-+                    val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-+                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-+                        ?: retriever.frameAtTime
-+                    raw?.let(::scaledToFit)
++                    retriever.setDataSource(ByteSourceMediaDataSource(source))
++                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
++                        ?.toLongOrNull()
++                        ?.takeIf { it > 0L }
 +                } catch (_: Throwable) {
 +                    null
 +                } finally {
 +                    runCatching { retriever.release() }
 +                }
-+            } else {
-+                streamedFrameSource.grab(entity) { source ->
-+                    runCatching { streamedVideoFrame(source, timeUs) }.getOrNull()
-+                }
 +            }
-+            frame?.let(::toJpeg)
 +        }
++    }
++
++    override suspend fun extractVideoFrameBytes(
++        fileId: String,
++        positionMs: Long,
++        exact: Boolean
++    ): ByteArray? = withContext(Dispatchers.IO) {
++        val entity = fileDao.byId(fileId) ?: return@withContext null
++        val timeUs = positionMs.coerceAtLeast(0L) * 1000L
++        val localFile = entity.localPath?.let { File(it) }?.takeIf { it.exists() }
++        val option = if (exact) {
++            MediaMetadataRetriever.OPTION_CLOSEST
++        } else {
++            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
++        }
++        val frame = if (localFile != null) {
++            val retriever = MediaMetadataRetriever()
++            try {
++                retriever.setDataSource(localFile.absolutePath)
++                val raw = retriever.getFrameAtTime(timeUs, option)
++                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
++                    ?: retriever.frameAtTime
++                raw?.let(::scaledToFit)
++            } catch (_: Throwable) {
++                null
++            } finally {
++                runCatching { retriever.release() }
++            }
++        } else {
++            streamedFrameSource.grab(entity) { source ->
++                runCatching { streamedVideoFrame(source, timeUs, exact) }.getOrNull()
++            }
++        }
++        frame?.let(::toJpeg)
++    }
 +
      private fun scaledToFit(frame: Bitmap, maxEdge: Int = MAX_DIMENSION): Bitmap {
          val longest = maxOf(frame.width, frame.height)
          if (longest <= maxEdge) return frame
-@@ -216,6 +249,16 @@ class AndroidThumbnailStore(
+@@ -216,6 +299,16 @@ class AndroidThumbnailStore(
          return scaled
      }
  
@@ -71,6 +133,30 @@ index badbaba..29d1d87 100644
      private fun toJpeg(bitmap: Bitmap): ByteArray = ByteArrayOutputStream().use { output ->
          bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
          bitmap.recycle()
+diff --git a/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt b/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt
+index f3b7c00..86967df 100644
+--- a/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt
++++ b/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt
+@@ -13,7 +13,6 @@ class AndroidPermissionChecker(
+ ) : PermissionChecker {
+ 
+     override fun isGranted(permission: AppPermission): Boolean = when {
+-        permission == AppPermission.UNRESTRICTED_BATTERY -> ignoresBatteryOptimizations()
+         permission.isSpecialAccess -> hasAllFilesAccess()
+         else -> permission.manifestPermission?.let {
+             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+diff --git a/android/src/main/java/com/drdisagree/teledrive/core/permissions/AppPermissionManifest.kt b/android/src/main/java/com/drdisagree/teledrive/core/permissions/AppPermissionManifest.kt
+index ccd56e8..637703d 100644
+--- a/android/src/main/java/com/drdisagree/teledrive/core/permissions/AppPermissionManifest.kt
++++ b/android/src/main/java/com/drdisagree/teledrive/core/permissions/AppPermissionManifest.kt
+@@ -29,6 +29,5 @@ val AppPermission.manifestPermission: String?
+                 null
+             }
+ 
+-        AppPermission.ALL_FILES,
+-        AppPermission.UNRESTRICTED_BATTERY -> null
++        AppPermission.ALL_FILES -> null
+     }
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/transfer/TransferQueueWorker.kt b/android/src/main/java/com/drdisagree/teledrive/core/transfer/TransferQueueWorker.kt
 index 644a571..4efe6b2 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/transfer/TransferQueueWorker.kt
@@ -115,10 +201,42 @@ index a408c0f..79ebaf3 100644
              }
          }
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..46aba45 100644
+index 3c038e8..b5735b9 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-@@ -140,9 +140,11 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
+ import com.drdisagree.teledrive.core.permissions.openAllFilesAccess
+ import com.drdisagree.teledrive.core.permissions.openAppSettings
+ import com.drdisagree.teledrive.core.permissions.openBatteryOptimization
++import com.drdisagree.teledrive.core.security.AppLockManager
+ import com.drdisagree.teledrive.domain.model.AppTheme
+ import com.drdisagree.teledrive.domain.model.UserPreferences
+ import com.drdisagree.teledrive.domain.repository.SettingsRepository
+@@ -49,6 +50,7 @@ import org.koin.compose.koinInject
+ @Composable
+ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+     val capabilities = koinInject<PlatformCapabilities>()
++    val appLockManager = koinInject<AppLockManager>()
+     val settingsRepository = koinInject<SettingsRepository>()
+     val context = LocalContext.current
+     val activity = LocalActivity.current
+@@ -100,6 +102,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+     }
+     val filePicker = remember {
+         FilePicker { onPicked ->
++            appLockManager.suppressNextLock()
+             fileCallback.arm(onPicked)
+             fileLauncher.launch(arrayOf("*/*"))
+         }
+@@ -128,6 +131,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+     }
+     val imagePicker = remember {
+         ImagePicker { onPicked ->
++            appLockManager.suppressNextLock()
+             imageCallback.arm(onPicked)
+             imageLauncher.launch(
+                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+@@ -140,9 +144,12 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          ActivityResultContracts.OpenMultipleDocuments()
      ) { uris -> multiCallback.fire(uris.map { it.toString() }) }
      val multiFilePicker = remember {
@@ -127,6 +245,7 @@ index 3c038e8..46aba45 100644
 -            multiLauncher.launch(arrayOf("*/*"))
 +        object : MultiFilePicker {
 +            override fun pick(mimeTypes: Array<String>, onPicked: (List<String>) -> Unit) {
++                appLockManager.suppressNextLock()
 +                multiCallback.arm(onPicked)
 +                multiLauncher.launch(if (mimeTypes.isEmpty()) arrayOf("*/*") else mimeTypes)
 +            }
@@ -134,7 +253,7 @@ index 3c038e8..46aba45 100644
      }
  
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt
-index 640472e..147ee65 100644
+index 640472e..0e47972 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt
 @@ -16,11 +16,16 @@ import androidx.compose.foundation.layout.Box
@@ -162,7 +281,7 @@ index 640472e..147ee65 100644
  import org.jetbrains.compose.resources.stringResource
  import org.koin.compose.koinInject
  import com.drdisagree.teledrive.presentation.preview.player.AudioStage
-@@ -473,6 +477,17 @@ fun MediaPlayer(
+@@ -473,6 +477,23 @@ fun MediaPlayer(
                  }
              }
          }
@@ -177,32 +296,46 @@ index 640472e..147ee65 100644
 +                tapFlashIsPause = null
 +            }
 +        }
++        LaunchedEffect(controlsVisible) {
++            if (controlsVisible) {
++                tapFlashLabel = null
++                tapFlashIsPause = null
++            }
++        }
          if (!inPipMode) {
              PlayerGestureArea(
                  onTap = {
-@@ -483,11 +498,87 @@ fun MediaPlayer(
+@@ -483,11 +504,108 @@ fun MediaPlayer(
                      }
                  },
                  onAdjustStart = { if (visibleControls) notifyControls(false) },
 +                onDoubleTapSeek = { deltaMs ->
 +                    if (!locked && player != null) {
-+                        val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
-+                        val dur = player.duration
-+                        player.seekTo(if (dur > 0L) target.coerceAtMost(dur) else target)
-+                        tapFlashIsPause = null
-+                        tapFlashSide = if (deltaMs < 0L) -1 else 1
-+                        tapFlashLabel = if (deltaMs < 0L) "-10s" else "+10s"
-+                        tapFlashTick++
++                        if (visibleControls) {
++                            notifyControls(false)
++                        } else {
++                            val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
++                            val dur = player.duration
++                            player.seekTo(if (dur > 0L) target.coerceAtMost(dur) else target)
++                            tapFlashIsPause = null
++                            tapFlashSide = if (deltaMs < 0L) -1 else 1
++                            tapFlashLabel = if (deltaMs < 0L) "-10s" else "+10s"
++                            tapFlashTick++
++                        }
 +                    }
 +                },
 +                onDoubleTapTogglePlay = {
 +                    if (!locked && player != null) {
-+                        val willPause = player.isPlaying
-+                        if (willPause) player.pause() else player.play()
-+                        tapFlashLabel = null
-+                        tapFlashSide = 0
-+                        tapFlashIsPause = willPause
-+                        tapFlashTick++
++                        if (visibleControls) {
++                            notifyControls(false)
++                        } else {
++                            val willPause = player.isPlaying
++                            if (willPause) player.pause() else player.play()
++                            tapFlashLabel = null
++                            tapFlashSide = 0
++                            tapFlashIsPause = willPause
++                            tapFlashTick++
++                        }
 +                    }
 +                },
 +                getPlaybackPositionMs = { player?.currentPosition?.coerceAtLeast(0L) ?: 0L },
@@ -226,7 +359,7 @@ index 640472e..147ee65 100644
              )
          }
 +        AnimatedVisibility(
-+            visible = tapFlashLabel != null || tapFlashIsPause != null,
++            visible = !controlsVisible && (tapFlashLabel != null || tapFlashIsPause != null),
 +            enter = fadeIn(),
 +            exit = fadeOut(),
 +            modifier = Modifier
@@ -239,23 +372,36 @@ index 640472e..147ee65 100644
 +                    }
 +                )
 +        ) {
++            val pauseFlag = tapFlashIsPause
 +            Box(
 +                modifier = Modifier
 +                    .background(
 +                        color = ComposeColor.Black.copy(alpha = 0.62f),
-+                        shape = RoundedCornerShape(999.dp)
++                        shape = if (pauseFlag != null) RoundedCornerShape(24.dp) else RoundedCornerShape(999.dp)
 +                    )
-+                    .padding(horizontal = 20.dp, vertical = 14.dp),
++                    .padding(
++                        horizontal = if (pauseFlag != null) 22.dp else 20.dp,
++                        vertical = if (pauseFlag != null) 14.dp else 14.dp
++                    ),
 +                contentAlignment = Alignment.Center
 +            ) {
-+                val pauseFlag = tapFlashIsPause
 +                if (pauseFlag != null) {
-+                    Icon(
-+                        imageVector = if (pauseFlag) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-+                        contentDescription = null,
-+                        tint = ComposeColor.White,
-+                        modifier = Modifier.size(34.dp)
-+                    )
++                    Column(
++                        horizontalAlignment = Alignment.CenterHorizontally,
++                        verticalArrangement = Arrangement.spacedBy(4.dp)
++                    ) {
++                        Icon(
++                            imageVector = if (pauseFlag) Icons.Filled.Pause else Icons.Filled.PlayArrow,
++                            contentDescription = null,
++                            tint = ComposeColor.White,
++                            modifier = Modifier.size(34.dp)
++                        )
++                        Text(
++                            text = if (pauseFlag) "Pause" else "Play",
++                            color = ComposeColor.White,
++                            style = MaterialTheme.typography.labelLarge
++                        )
++                    }
 +                } else {
 +                    Text(
 +                        text = tapFlashLabel.orEmpty(),
@@ -674,6 +820,18 @@ index 382204a..3b826b5 100644
                                                  DropdownMenuItem(
                                                      text = { Text(stringResource(Res.string.common_rename)) },
                                                      onClick = {
+diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
+index 934a616..a8017d9 100644
+--- a/android/src/main/res/values/strings.xml
++++ b/android/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App-wide -->
+-    <string name="app_name">TeleDrive</string>
++    <string name="app_name">CloudVault</string>
+ 
+     <!-- Shared labels and dialogs -->
+     <string name="common_actions">More actions</string>
 diff --git a/android/src/main/res/values-ar/strings.xml b/android/src/main/res/values-ar/strings.xml
 index e1bfa7e..5370e81 100644
 --- a/android/src/main/res/values-ar/strings.xml
@@ -878,18 +1036,6 @@ index 9283c5b..ce3979a 100644
  
      <!-- Shared labels and dialogs -->
      <string name="common_actions">更多操作</string>
-diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
-index 934a616..a8017d9 100644
---- a/android/src/main/res/values/strings.xml
-+++ b/android/src/main/res/values/strings.xml
-@@ -1,6 +1,6 @@
- <resources>
-     <!-- App-wide -->
--    <string name="app_name">TeleDrive</string>
-+    <string name="app_name">CloudVault</string>
- 
-     <!-- Shared labels and dialogs -->
-     <string name="common_actions">More actions</string>
 diff --git a/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt b/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt
 index 15c13a9..23d0a93 100644
 --- a/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt
@@ -916,14 +1062,14 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..01cb97e 100644
+index f1acc86..b45e6b0 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "4.2.0"
++appVersion = "4.3.0"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
 +appVersionCode = "19"
@@ -931,32 +1077,34 @@ index f1acc86..01cb97e 100644
  kotlin = "2.4.21"
  ksp = "2.3.11"
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
-index 60d9928..7519495 100644
+index 60d9928..d8992a9 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
-@@ -29,6 +29,8 @@ object PreferenceKeys {
+@@ -29,6 +29,9 @@ object PreferenceKeys {
  
      val BLOCK_SCREEN_CAPTURE = booleanPreferencesKey("block_screen_capture")
      val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
++    val HIDDEN_LOCK_ENABLED = booleanPreferencesKey("hidden_lock_enabled")
 +    val HIDDEN_LOCK_TYPE = stringPreferencesKey("hidden_lock_type")
 +    val HIDDEN_LOCK_HASH = stringPreferencesKey("hidden_lock_hash")
      val AUTO_LOCK_TIMEOUT_MINUTES = intPreferencesKey("auto_lock_timeout_minutes")
      val ENCRYPT_FILES = booleanPreferencesKey("encrypt_files")
      val DELETE_AFTER_UPLOAD = booleanPreferencesKey("delete_after_upload")
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt
-index 2be1e1b..b684a7b 100644
+index 2be1e1b..05845f5 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt
-@@ -95,6 +95,8 @@ class SettingsRepositoryImpl(
+@@ -95,6 +95,9 @@ class SettingsRepositoryImpl(
              blockScreenCapture = this[PreferenceKeys.BLOCK_SCREEN_CAPTURE]
                  ?: defaults.blockScreenCapture,
              appLockEnabled = this[PreferenceKeys.APP_LOCK_ENABLED] ?: defaults.appLockEnabled,
++            hiddenLockEnabled = this[PreferenceKeys.HIDDEN_LOCK_ENABLED] ?: defaults.hiddenLockEnabled,
 +            hiddenLockType = this[PreferenceKeys.HIDDEN_LOCK_TYPE] ?: defaults.hiddenLockType,
 +            hiddenLockHash = this[PreferenceKeys.HIDDEN_LOCK_HASH] ?: defaults.hiddenLockHash,
              autoLockTimeoutMinutes = this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES]
                  ?: defaults.autoLockTimeoutMinutes,
              encryptFiles = this[PreferenceKeys.ENCRYPT_FILES] ?: defaults.encryptFiles,
-@@ -111,10 +113,10 @@ class SettingsRepositoryImpl(
+@@ -111,10 +114,10 @@ class SettingsRepositoryImpl(
              launcherIcon = enumOrDefault(this[PreferenceKeys.LAUNCHER_ICON], defaults.launcherIcon),
              themeColor = this[PreferenceKeys.THEME_COLOR]
                  ?.let { runCatching { enumValueOf<ThemeColor>(it) }.getOrNull() }
@@ -969,29 +1117,40 @@ index 2be1e1b..b684a7b 100644
              liquidGlassBatterySaver = this[PreferenceKeys.LIQUID_GLASS_BATTERY_SAVER]
                  ?: defaults.liquidGlassBatterySaver,
              viewMode = enumOrDefault(this[PreferenceKeys.VIEW_MODE], defaults.viewMode),
-@@ -219,6 +221,8 @@ class SettingsRepositoryImpl(
+@@ -219,6 +222,9 @@ class SettingsRepositoryImpl(
          this[PreferenceKeys.TRASH_AUTO_CLEAR_DAYS] = prefs.trashAutoClearDays
          this[PreferenceKeys.BLOCK_SCREEN_CAPTURE] = prefs.blockScreenCapture
          this[PreferenceKeys.APP_LOCK_ENABLED] = prefs.appLockEnabled
++        this[PreferenceKeys.HIDDEN_LOCK_ENABLED] = prefs.hiddenLockEnabled
 +        this[PreferenceKeys.HIDDEN_LOCK_TYPE] = prefs.hiddenLockType
 +        this[PreferenceKeys.HIDDEN_LOCK_HASH] = prefs.hiddenLockHash
          this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES] = prefs.autoLockTimeoutMinutes
          this[PreferenceKeys.ENCRYPT_FILES] = prefs.encryptFiles
          this[PreferenceKeys.DELETE_AFTER_UPLOAD] = prefs.deleteAfterUpload
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt
-index d76f355..79b2afa 100644
+index d76f355..0f2b973 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt
-@@ -19,6 +19,8 @@ data class UserPreferences(
+@@ -5,7 +5,7 @@ data class UserPreferences(
+     val storageChatId: Long? = null,
+ 
+     val autoBackupEnabled: Boolean = false,
+-    val instantBackupEnabled: Boolean = true,
++    val instantBackupEnabled: Boolean = false,
+     val startWithComputer: Boolean = true,
+     val backupFolders: Set<String> = emptySet(),
+     val backupWifiOnly: Boolean = false,
+@@ -19,6 +19,9 @@ data class UserPreferences(
      val trashAutoClearDays: Int = 30,
  
      val appLockEnabled: Boolean = false,
++    val hiddenLockEnabled: Boolean = false,
 +    val hiddenLockType: String = "SYSTEM",
 +    val hiddenLockHash: String = "",
      val blockScreenCapture: Boolean = false,
      val autoLockTimeoutMinutes: Int = 5,
      val encryptFiles: Boolean = false,
-@@ -27,10 +29,10 @@ data class UserPreferences(
+@@ -27,10 +30,10 @@ data class UserPreferences(
      val keyBackupCreated: Boolean = false,
      val folderOwnershipRepaired: Boolean = false,
  
@@ -1005,18 +1164,87 @@ index d76f355..79b2afa 100644
      val pureBlack: Boolean = false,
      val liquidGlass: Boolean = false,
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
-index f642318..5ff915e 100644
+index f642318..cd4792c 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
 +++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
-@@ -13,4 +13,8 @@ interface ThumbnailStore {
+@@ -13,4 +13,10 @@ interface ThumbnailStore {
      suspend fun storeFromDecrypted(fileId: String, plain: File)
  
      suspend fun storeFromStream(fileId: String, parts: List<MediaPart>, encrypted: Boolean)
 +
 +    suspend fun replaceCustomThumbnail(fileId: String, imageBytes: ByteArray): Boolean = false
 +
-+    suspend fun extractVideoFrameBytes(fileId: String, positionMs: Long): ByteArray? = null
++    suspend fun videoDurationMs(fileId: String): Long? = null
++
++    suspend fun extractVideoFrameBytes(fileId: String, positionMs: Long, exact: Boolean = false): ByteArray? = null
  }
+diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/security/AppLockManager.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/security/AppLockManager.kt
+index 864c76f..daaf8bb 100644
+--- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/security/AppLockManager.kt
++++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/security/AppLockManager.kt
+@@ -16,11 +16,17 @@ class AppLockManager(
+ 
+     private var backgroundedAt: Long? = null
+     private var initialized = false
++    @Volatile private var suppressLockUntilMs: Long = 0L
++
++    fun suppressNextLock(durationMs: Long = 180_000L) {
++        suppressLockUntilMs = System.currentTimeMillis() + durationMs
++    }
+ 
+     suspend fun onAppStarted() {
+         val prefs = settingsRepository.preferences.first()
+         if (!prefs.appLockEnabled) {
+             _locked.value = false
++            suppressLockUntilMs = 0L
+             return
+         }
+         if (!initialized) {
+@@ -28,6 +34,11 @@ class AppLockManager(
+             _locked.value = true
+             return
+         }
++        if (System.currentTimeMillis() < suppressLockUntilMs) {
++            suppressLockUntilMs = 0L
++            backgroundedAt = null
++            return
++        }
+         val elapsedMinutes = backgroundedAt?.let {
+             (System.nanoTime() / 1_000_000 - it) / 60_000
+         }
+diff --git a/ui/src/commonMain/composeResources/values/strings.xml b/ui/src/commonMain/composeResources/values/strings.xml
+index 88fb09f..c46606a 100644
+--- a/ui/src/commonMain/composeResources/values/strings.xml
++++ b/ui/src/commonMain/composeResources/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App-wide -->
+-    <string name="app_name">TeleDrive</string>
++    <string name="app_name">CloudVault</string>
+     <string name="app_backed_up">Backed up</string>
+     <string name="app_drive_recreated">Your drive was deleted in Telegram, so a new empty one was created</string>
+     <string name="app_no_results">No results</string>
+@@ -89,7 +89,8 @@
+ 
+     <!-- Bottom navigation -->
+     <string name="nav_files">Files</string>
+-    <string name="nav_gallery">Gallery</string>
++    <string name="nav_gallery">Photos</string>
++    <string name="nav_videos">Videos</string>
+     <string name="nav_home">Home</string>
+     <string name="nav_settings">Settings</string>
+ 
+@@ -860,8 +861,8 @@
+     <string name="settings_proxy">Proxy</string>
+     <string name="settings_proxy_subtitle">Reach Telegram where it is blocked</string>
+     <string name="settings_retry_attempts">Retry attempts</string>
+-    <string name="settings_transfers_wi_fi_only">Transfer on Wi-Fi only</string>
+-    <string name="settings_transfers_wi_fi_only_summary">Applies to all uploads, downloads and backups</string>
++    <string name="settings_transfers_wi_fi_only">Download on Wi-Fi only</string>
++    <string name="settings_transfers_wi_fi_only_summary">Applies to downloads, uploads and backups</string>
+ 
+     <!-- Exclusions -->
+     <string name="exclusions_change_file">Change file</string>
 diff --git a/ui/src/commonMain/composeResources/values-ar/strings.xml b/ui/src/commonMain/composeResources/values-ar/strings.xml
 index 94ccf0b..c8a6246 100644
 --- a/ui/src/commonMain/composeResources/values-ar/strings.xml
@@ -1221,30 +1449,26 @@ index 118c44f..327f6b8 100644
      <string name="app_backed_up">已备份</string>
      <string name="app_drive_recreated">你的云端硬盘在 Telegram 中已被删除，因此创建了一个新的空硬盘</string>
      <string name="app_no_results">无结果</string>
-diff --git a/ui/src/commonMain/composeResources/values/strings.xml b/ui/src/commonMain/composeResources/values/strings.xml
-index 88fb09f..c043e3c 100644
---- a/ui/src/commonMain/composeResources/values/strings.xml
-+++ b/ui/src/commonMain/composeResources/values/strings.xml
-@@ -1,6 +1,6 @@
- <resources>
-     <!-- App-wide -->
--    <string name="app_name">TeleDrive</string>
-+    <string name="app_name">CloudVault</string>
-     <string name="app_backed_up">Backed up</string>
-     <string name="app_drive_recreated">Your drive was deleted in Telegram, so a new empty one was created</string>
-     <string name="app_no_results">No results</string>
-@@ -89,7 +89,8 @@
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
+index 9aa147c..210877a 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
+@@ -38,12 +38,7 @@ enum class AppPermission(
+         titleRes = Res.string.permission_all_files_title,
+         rationaleRes = Res.string.permission_all_files_rationale,
+         critical = true
+-    ),
+-    UNRESTRICTED_BATTERY(
+-        titleRes = Res.string.permission_battery_title,
+-        rationaleRes = Res.string.permission_battery_rationale,
+-        critical = false
+     );
  
-     <!-- Bottom navigation -->
-     <string name="nav_files">Files</string>
--    <string name="nav_gallery">Gallery</string>
-+    <string name="nav_gallery">Photos</string>
-+    <string name="nav_videos">Videos</string>
-     <string name="nav_home">Home</string>
-     <string name="nav_settings">Settings</string>
- 
+-    val isSpecialAccess: Boolean get() = this == ALL_FILES || this == UNRESTRICTED_BATTERY
++    val isSpecialAccess: Boolean get() = this == ALL_FILES
+ }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt
-index 55ae08f..ef80aa4 100644
+index 55ae08f..c60405d 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt
 @@ -5,11 +5,16 @@ import androidx.compose.animation.fadeIn
@@ -1264,12 +1488,20 @@ index 55ae08f..ef80aa4 100644
  import androidx.compose.foundation.lazy.LazyColumn
  import androidx.compose.foundation.lazy.itemsIndexed
  import androidx.compose.foundation.lazy.rememberLazyListState
-@@ -20,15 +25,22 @@ import androidx.compose.material.icons.filled.Close
+@@ -20,15 +25,30 @@ import androidx.compose.material.icons.filled.Close
  import androidx.compose.material.icons.filled.CloudDownload
  import androidx.compose.material.icons.filled.Delete
  import androidx.compose.material.icons.filled.Deselect
 +import androidx.compose.material.icons.filled.Fingerprint
 +import androidx.compose.material.icons.filled.Lock
++import androidx.compose.material.icons.filled.MoreVert
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.saveable.rememberSaveable
++import kotlinx.coroutines.launch
++import com.drdisagree.teledrive.presentation.components.ChoiceDialog
++import com.drdisagree.teledrive.presentation.components.HiddenLockSetupDialog
  import androidx.compose.material.icons.filled.RemoveCircleOutline
  import androidx.compose.material.icons.filled.SelectAll
  import androidx.compose.material.icons.filled.Visibility
@@ -1287,7 +1519,7 @@ index 55ae08f..ef80aa4 100644
  import androidx.compose.runtime.getValue
  import androidx.compose.runtime.mutableStateOf
  import androidx.compose.runtime.remember
-@@ -62,6 +74,7 @@ import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollecti
+@@ -62,6 +82,7 @@ import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollecti
  import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
  import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
  import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
@@ -1295,7 +1527,7 @@ index 55ae08f..ef80aa4 100644
  import com.drdisagree.teledrive.presentation.preview.PreviewSequence
  import com.drdisagree.teledrive.resources.Res
  import com.drdisagree.teledrive.resources.collection_empty_title
-@@ -78,6 +91,11 @@ import com.drdisagree.teledrive.resources.common_selection_count
+@@ -78,6 +99,11 @@ import com.drdisagree.teledrive.resources.common_selection_count
  import com.drdisagree.teledrive.resources.files_sort
  import com.drdisagree.teledrive.resources.files_unhide
  import org.jetbrains.compose.resources.stringResource
@@ -1307,7 +1539,7 @@ index 55ae08f..ef80aa4 100644
  import org.koin.compose.viewmodel.koinViewModel
  
  @OptIn(ExperimentalMaterial3Api::class)
-@@ -88,8 +106,152 @@ fun CollectionScreen(
+@@ -88,8 +114,215 @@ fun CollectionScreen(
      onOpenFolder: (String) -> Unit,
      viewModel: CollectionViewModel = koinViewModel()
  ) {
@@ -1317,8 +1549,11 @@ index 55ae08f..ef80aa4 100644
 +        val deviceOwnerGate = LocalDeviceOwnerGate.current
 +        val settingsRepository = koinInject<SettingsRepository>()
 +        val prefs by settingsRepository.preferences.collectAsStateWithLifecycle(initialValue = null)
-+        var unlocked by remember { mutableStateOf(false) }
++        var unlocked by rememberSaveable { mutableStateOf(false) }
 +        var authError by remember { mutableStateOf<String?>(null) }
++        val hiddenScope = rememberCoroutineScope()
++        var showLockOptions by remember { mutableStateOf(false) }
++        var lockSetupMode by remember { mutableStateOf<String?>(null) }
 +
 +        val currentPrefs = prefs
 +        if (currentPrefs == null) {
@@ -1326,6 +1561,7 @@ index 55ae08f..ef80aa4 100644
 +            return
 +        }
 +
++        val lockEnabled = currentPrefs.hiddenLockEnabled
 +        val lockType = currentPrefs.hiddenLockType.takeIf {
 +            it != HiddenLockCrypto.TYPE_SYSTEM && currentPrefs.hiddenLockHash.isNotBlank()
 +        } ?: HiddenLockCrypto.TYPE_SYSTEM
@@ -1340,13 +1576,70 @@ index 55ae08f..ef80aa4 100644
 +            )
 +        }
 +
-+        LaunchedEffect(lockType) {
-+            if (!unlocked && lockType == HiddenLockCrypto.TYPE_SYSTEM) {
++        LaunchedEffect(lockEnabled, lockType) {
++            if (lockEnabled && !unlocked && lockType == HiddenLockCrypto.TYPE_SYSTEM) {
 +                requestFingerprintUnlock()
 +            }
 +        }
 +
-+        if (!unlocked) {
++        if (showLockOptions) {
++            val activeSelection = when {
++                !lockEnabled -> "OFF"
++                else -> lockType
++            }
++            ChoiceDialog(
++                title = "Hidden Folder Lock",
++                options = listOf(
++                    "OFF" to "Lock Off (Default)",
++                    HiddenLockCrypto.TYPE_SYSTEM to "System Lock (Fingerprint)",
++                    HiddenLockCrypto.TYPE_PIN to "Custom PIN (4 digits + Fingerprint)",
++                    HiddenLockCrypto.TYPE_PATTERN to "Custom Pattern (3×3 + Fingerprint)"
++                ),
++                selected = activeSelection,
++                onSelect = { chosen ->
++                    showLockOptions = false
++                    when (chosen) {
++                        "OFF" -> hiddenScope.launch {
++                            settingsRepository.update {
++                                it.copy(hiddenLockEnabled = false)
++                            }
++                        }
++                        HiddenLockCrypto.TYPE_SYSTEM -> hiddenScope.launch {
++                            settingsRepository.update {
++                                it.copy(
++                                    hiddenLockEnabled = true,
++                                    hiddenLockType = HiddenLockCrypto.TYPE_SYSTEM,
++                                    hiddenLockHash = ""
++                                )
++                            }
++                        }
++                        else -> lockSetupMode = chosen
++                    }
++                },
++                onDismiss = { showLockOptions = false }
++            )
++        }
++
++        lockSetupMode?.let { mode ->
++            HiddenLockSetupDialog(
++                mode = mode,
++                onDismiss = { lockSetupMode = null },
++                onSaved = { hash ->
++                    lockSetupMode = null
++                    hiddenScope.launch {
++                        settingsRepository.update {
++                            it.copy(
++                                hiddenLockEnabled = true,
++                                hiddenLockType = mode,
++                                hiddenLockHash = hash
++                            )
++                        }
++                    }
++                }
++            )
++        }
++
++        if (lockEnabled && !unlocked) {
 +            GlassScaffold(
 +                topBar = {
 +                    TopAppBar(
@@ -1454,15 +1747,131 @@ index 55ae08f..ef80aa4 100644
 +            return
 +        }
 +
-+        CollectionSections(false, onBack, onOpenFile) { onShowGallery ->
-+            CollectionFiles(onBack, onOpenFile, onOpenFolder, viewModel, onShowGallery)
++        Box(modifier = Modifier.fillMaxSize()) {
++            CollectionSections(false, onBack, onOpenFile, onOpenHiddenLock = { showLockOptions = true }) { onShowGallery ->
++                CollectionFiles(onBack, onOpenFile, onOpenFolder, viewModel, onShowGallery, onOpenHiddenLock = { showLockOptions = true })
++            }
 +        }
 +    } else if (viewModel.type == CollectionType.ARCHIVED) {
 +        CollectionSections(true, onBack, onOpenFile) { onShowGallery ->
              CollectionFiles(onBack, onOpenFile, onOpenFolder, viewModel, onShowGallery)
          }
      } else {
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
+@@ -104,7 +337,8 @@ private fun CollectionFiles(
+     onOpenFile: (String, PreviewSequence) -> Unit,
+     onOpenFolder: (String) -> Unit,
+     viewModel: CollectionViewModel,
+-    onShowGallery: (() -> Unit)? = null
++    onShowGallery: (() -> Unit)? = null,
++    onOpenHiddenLock: (() -> Unit)? = null
+ ) {
+     val files = viewModel.files.collectAsLazyPagingItems()
+     val folders by viewModel.folders.collectAsStateWithLifecycle()
+@@ -218,6 +452,31 @@ private fun CollectionFiles(
+                             }
+                         }
+                     }
++                    if (!selectionMode && onOpenHiddenLock != null) {
++                        GlassToolbarItem {
++                            var showHiddenMenu by remember { mutableStateOf(false) }
++                            Box {
++                                IconTooltip(label = "Hidden Lock") {
++                                    IconButton(onClick = { showHiddenMenu = true }) {
++                                        Icon(Icons.Filled.MoreVert, contentDescription = "Hidden options")
++                                    }
++                                }
++                                DropdownMenu(
++                                    expanded = showHiddenMenu,
++                                    onDismissRequest = { showHiddenMenu = false }
++                                ) {
++                                    DropdownMenuItem(
++                                        text = { Text("Hidden Folder Lock") },
++                                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
++                                        onClick = {
++                                            showHiddenMenu = false
++                                            onOpenHiddenLock()
++                                        }
++                                    )
++                                }
++                            }
++                        }
++                    }
+                     if (selectionMode || missingCount > 0) {
+                         GlassToolbarItem {
+                             Row(verticalAlignment = Alignment.CenterVertically) {
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionSections.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionSections.kt
+index bc7bc2c..d156962 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionSections.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionSections.kt
+@@ -9,6 +9,22 @@ import androidx.compose.runtime.setValue
+ import androidx.navigation.compose.NavHost
+ import androidx.navigation.compose.composable
+ import androidx.navigation.compose.rememberNavController
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.statusBarsPadding
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Lock
++import androidx.compose.material.icons.filled.MoreVert
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.Text
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
+ import androidx.navigation.toRoute
+ import com.drdisagree.teledrive.presentation.gallery.GalleryScreen
+ import com.drdisagree.teledrive.presentation.preview.PreviewSequence
+@@ -24,13 +40,42 @@ internal fun CollectionSections(
+     archived: Boolean,
+     onBack: () -> Unit,
+     onOpenFile: (String, PreviewSequence) -> Unit,
++    onOpenHiddenLock: (() -> Unit)? = null,
+     files: @Composable (onShowGallery: () -> Unit) -> Unit
+ ) {
+-    var gallery by rememberSaveable { mutableStateOf(false) }
++    var gallery by rememberSaveable { mutableStateOf(!archived) }
+     val sections = rememberSaveableStateHolder()
+     sections.SaveableStateProvider(if (gallery) "gallery" else "files") {
+         if (gallery) {
+-            CollectionGallery(archived, onBack, onOpenFile, onShowFiles = { gallery = false })
++            Box(modifier = Modifier.fillMaxSize()) {
++                CollectionGallery(archived, onBack, onOpenFile, onShowFiles = { gallery = false })
++                if (!archived && onOpenHiddenLock != null) {
++                    var menuExpanded by remember { mutableStateOf(false) }
++                    Box(
++                        modifier = Modifier
++                            .align(Alignment.TopEnd)
++                            .statusBarsPadding()
++                            .padding(top = 8.dp, end = 4.dp)
++                    ) {
++                        IconButton(onClick = { menuExpanded = true }) {
++                            Icon(Icons.Filled.MoreVert, contentDescription = "Hidden options")
++                        }
++                        DropdownMenu(
++                            expanded = menuExpanded,
++                            onDismissRequest = { menuExpanded = false }
++                        ) {
++                            DropdownMenuItem(
++                                text = { Text("Hidden Folder Lock") },
++                                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
++                                onClick = {
++                                    menuExpanded = false
++                                    onOpenHiddenLock()
++                                }
++                            )
++                        }
++                    }
++                }
++            }
+         } else {
+             files { gallery = true }
+         }
+diff --git a/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
 new file mode 100644
 index 0000000..839b7e9
 --- /dev/null
@@ -1504,7 +1913,7 @@ index 0000000..839b7e9
 +    }
 +    queued
 +}
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
+diff --git a/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
 new file mode 100644
 index 0000000..44dc918
 --- /dev/null
@@ -1612,7 +2021,7 @@ index 0000000..44dc918
 +    }
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
-index a8d802a..946aa7e 100644
+index a8d802a..3740d88 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 @@ -1,18 +1,42 @@
@@ -1792,7 +2201,7 @@ index a8d802a..946aa7e 100644
                  Spacer(Modifier.height(24.dp))
              }
          }
-@@ -186,3 +326,112 @@ private fun InfoRow(
+@@ -186,3 +326,143 @@ private fun InfoRow(
          )
      }
  }
@@ -1804,11 +2213,10 @@ index a8d802a..946aa7e 100644
 +    onDismiss: () -> Unit,
 +    onSave: (ByteArray) -> Unit
 +) {
-+    val maxDurationMs = (file.durationMs ?: 600_000L).coerceAtLeast(1_000L)
-+    var sliderPos by remember(file.id) {
-+        mutableFloatStateOf((maxDurationMs * 0.1f).coerceIn(0f, maxDurationMs.toFloat()))
-+    }
-+    var requestedMs by remember(file.id) { mutableStateOf(sliderPos.toLong()) }
++    var totalDurationMs by remember(file.id) { mutableStateOf(file.durationMs?.takeIf { it > 0L } ?: 0L) }
++    var durationLoaded by remember(file.id) { mutableStateOf(totalDurationMs > 0L) }
++    var sliderPos by remember(file.id) { mutableFloatStateOf(0f) }
++    var requestedSecond by remember(file.id) { mutableStateOf(0L) }
 +    var loading by remember(file.id) { mutableStateOf(true) }
 +    var frameBytes by remember(file.id) { mutableStateOf<ByteArray?>(null) }
 +    var previewFile by remember(file.id) { mutableStateOf<File?>(null) }
@@ -1817,23 +2225,44 @@ index a8d802a..946aa7e 100644
 +        onDispose { runCatching { previewFile?.delete() } }
 +    }
 +
-+    LaunchedEffect(file.id, requestedMs) {
++    LaunchedEffect(file.id) {
++        if (!durationLoaded) {
++            val realDuration = runCatching { thumbnailStore.videoDurationMs(file.id) }.getOrNull()
++            if (realDuration != null && realDuration > 0L) {
++                totalDurationMs = realDuration
++            } else {
++                totalDurationMs = 60_000L
++            }
++            durationLoaded = true
++        }
++    }
++
++    val safeMaxMs = totalDurationMs.coerceAtLeast(1_000L)
++
++    // Smooth live scrubbing: debounce slightly while sliding so frames update every second
++    LaunchedEffect(sliderPos.toLong() / 1000L, durationLoaded) {
++        if (!durationLoaded) return@LaunchedEffect
++        kotlinx.coroutines.delay(140L)
++        requestedSecond = (sliderPos.toLong() / 1000L)
++    }
++
++    LaunchedEffect(file.id, requestedSecond, durationLoaded) {
++        if (!durationLoaded) return@LaunchedEffect
 +        loading = true
++        val ms = (requestedSecond * 1000L).coerceIn(0L, safeMaxMs)
 +        val bytes = runCatching {
-+            thumbnailStore.extractVideoFrameBytes(file.id, requestedMs)
++            thumbnailStore.extractVideoFrameBytes(file.id, ms, exact = true)
 +        }.getOrNull()
-+        frameBytes = bytes
-+        val temp = if (bytes != null) {
-+            withContext(Dispatchers.IO) {
++        if (bytes != null) {
++            frameBytes = bytes
++            val temp = withContext(Dispatchers.IO) {
 +                runCatching {
 +                    previewFile?.delete()
 +                    File.createTempFile("cv_frame_", ".jpg").apply { writeBytes(bytes) }
 +                }.getOrNull()
 +            }
-+        } else {
-+            null
++            previewFile = temp
 +        }
-+        previewFile = temp
 +        loading = false
 +    }
 +
@@ -1841,7 +2270,7 @@ index a8d802a..946aa7e 100644
 +        onDismissRequest = onDismiss,
 +        title = { Text("Pick Frame from Video") },
 +        text = {
-+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 +                Box(
 +                    modifier = Modifier
 +                        .fillMaxWidth()
@@ -1870,25 +2299,36 @@ index a8d802a..946aa7e 100644
 +                    }
 +                }
 +                Slider(
-+                    value = sliderPos,
++                    value = sliderPos.coerceIn(0f, safeMaxMs.toFloat()),
 +                    onValueChange = { sliderPos = it },
-+                    onValueChangeFinished = { requestedMs = sliderPos.toLong() },
-+                    valueRange = 0f..maxDurationMs.toFloat()
++                    onValueChangeFinished = { requestedSecond = (sliderPos.toLong() / 1000L) },
++                    valueRange = 0f..safeMaxMs.toFloat(),
++                    enabled = durationLoaded
 +                )
 +                Row(
 +                    modifier = Modifier.fillMaxWidth(),
-+                    horizontalArrangement = Arrangement.SpaceBetween
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically
 +                ) {
++                    TextButton(
++                        enabled = durationLoaded && sliderPos >= 1_000f,
++                        onClick = {
++                            sliderPos = (sliderPos - 1_000f).coerceAtLeast(0f)
++                            requestedSecond = sliderPos.toLong() / 1000L
++                        }
++                    ) { Text("-1s") }
 +                    Text(
-+                        text = Formatters.duration(sliderPos.toLong()),
++                        text = "${Formatters.duration(sliderPos.toLong())} / ${Formatters.duration(safeMaxMs)}",
 +                        style = MaterialTheme.typography.labelMedium,
 +                        color = MaterialTheme.colorScheme.primary
 +                    )
-+                    Text(
-+                        text = Formatters.duration(maxDurationMs),
-+                        style = MaterialTheme.typography.labelMedium,
-+                        color = MaterialTheme.colorScheme.onSurfaceVariant
-+                    )
++                    TextButton(
++                        enabled = durationLoaded && sliderPos + 1_000f <= safeMaxMs.toFloat(),
++                        onClick = {
++                            sliderPos = (sliderPos + 1_000f).coerceAtMost(safeMaxMs.toFloat())
++                            requestedSecond = sliderPos.toLong() / 1000L
++                        }
++                    ) { Text("+1s") }
 +                }
 +            }
 +        },
@@ -1897,7 +2337,7 @@ index a8d802a..946aa7e 100644
 +        },
 +        confirmButton = {
 +            Button(
-+                enabled = !loading && frameBytes != null,
++                enabled = frameBytes != null,
 +                onClick = { frameBytes?.let(onSave) }
 +            ) {
 +                Text("Save Thumbnail")
@@ -1928,7 +2368,7 @@ index d2464da..71f4f2e 100644
                  Text(
                      text = Formatters.duration(duration),
                      style = MaterialTheme.typography.labelSmall,
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
+diff --git a/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
 new file mode 100644
 index 0000000..bff1d0b
 --- /dev/null
@@ -1986,7 +2426,7 @@ index 0000000..bff1d0b
 +        }.getOrNull()
 +    }
 +}
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
+diff --git a/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
 new file mode 100644
 index 0000000..3ef160f
 --- /dev/null
@@ -2327,10 +2767,10 @@ index 0000000..3ef160f
 +    )
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt
-index ad2d2bb..858e012 100644
+index ad2d2bb..3cb13f5 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt
-@@ -240,7 +240,22 @@ fun FilesScreen(
+@@ -240,7 +240,17 @@ fun FilesScreen(
      var confirmTrash by remember { mutableStateOf(false) }
      val uploadPicker = LocalMultiFilePicker.current
      val onPickUploads = {
@@ -2346,15 +2786,10 @@ index ad2d2bb..858e012 100644
 +    }
 +    val onPickVideoUploads = {
 +        uploadPicker.pick(arrayOf("video/*")) { references ->
-+            if (references.isNotEmpty()) viewModel.importAndUpload(references)
-+        }
-+    }
-+    val onPickAudioUploads = {
-+        uploadPicker.pick(arrayOf("audio/*")) { references ->
              if (references.isNotEmpty()) viewModel.importAndUpload(references)
          }
      }
-@@ -320,12 +335,6 @@ fun FilesScreen(
+@@ -320,12 +330,6 @@ fun FilesScreen(
                      icon = Icons.Filled.VisibilityOff
                  ) { viewModel.hideSelected(true) }
              )
@@ -2367,32 +2802,30 @@ index ad2d2bb..858e012 100644
          }
  
          val storage = buildList {
-@@ -546,6 +555,9 @@ fun FilesScreen(
+@@ -546,6 +550,8 @@ fun FilesScreen(
          fabBinding.visible = fabVisible && !selectionHidesFab
          fabBinding.lift = snackbarHeight + barLift
          fabBinding.onAddFiles = onPickUploads
 +        fabBinding.onAddPhotos = onPickPhotoUploads
 +        fabBinding.onAddVideos = onPickVideoUploads
-+        fabBinding.onAddAudio = onPickAudioUploads
          fabBinding.onAddFolder = onPickUploadFolder
          fabBinding.onNewNote = { onNewNote(state.folderId) }
      }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabBinding.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabBinding.kt
-index 72f5b0b..e02a329 100644
+index 72f5b0b..efd1392 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabBinding.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabBinding.kt
-@@ -11,6 +11,9 @@ class FilesFabBinding {
+@@ -11,6 +11,8 @@ class FilesFabBinding {
      var visible by mutableStateOf(true)
      var lift by mutableStateOf(0.dp)
      var onAddFiles: () -> Unit = {}
 +    var onAddPhotos: () -> Unit = {}
 +    var onAddVideos: () -> Unit = {}
-+    var onAddAudio: () -> Unit = {}
      var onAddFolder: () -> Unit = {}
      var onNewNote: () -> Unit = {}
  }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabHost.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabHost.kt
-index f8d6cfe..c92d78f 100644
+index f8d6cfe..05f96d3 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabHost.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/fab/FilesFabHost.kt
 @@ -21,7 +21,10 @@ import androidx.compose.material.icons.filled.Add
@@ -2406,7 +2839,7 @@ index f8d6cfe..c92d78f 100644
  import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
  import androidx.compose.material3.FloatingActionButtonMenu
  import androidx.compose.material3.FloatingActionButtonMenuItem
-@@ -119,7 +122,31 @@ internal fun FilesFabHost(
+@@ -119,7 +122,23 @@ internal fun FilesFabHost(
                          last?.onAddFiles?.invoke()
                      },
                      icon = { Icon(Icons.Filled.Upload, contentDescription = null) },
@@ -2428,14 +2861,6 @@ index f8d6cfe..c92d78f 100644
 +                    },
 +                    icon = { Icon(Icons.Filled.Videocam, contentDescription = null) },
 +                    text = { Text("Add Video") }
-+                )
-+                FloatingActionButtonMenuItem(
-+                    onClick = {
-+                        state.expanded = false
-+                        last?.onAddAudio?.invoke()
-+                    },
-+                    icon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
-+                    text = { Text("Add Music") }
                  )
                  FloatingActionButtonMenuItem(
                      onClick = {
@@ -2739,7 +3164,7 @@ index 06e66b7..a8be346 100644
  
      fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-index 9d020f7..d4b9132 100644
+index 9d020f7..22f177e 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 @@ -21,12 +21,37 @@ import androidx.compose.foundation.layout.padding
@@ -3092,7 +3517,7 @@ index 9d020f7..d4b9132 100644
                              )
                          }
                      }
-@@ -426,23 +373,293 @@ fun HomeScreen(
+@@ -426,23 +373,287 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -3224,7 +3649,7 @@ index 9d020f7..d4b9132 100644
 +                )
 +                Spacer(Modifier.width(12.dp))
 +                Text(
-+                    text = "Unlimited*",
++                    text = "Unlimited",
 +                    fontSize = 31.sp,
 +                    fontWeight = FontWeight.ExtraBold,
 +                    color = Color.White
@@ -3235,12 +3660,6 @@ index 9d020f7..d4b9132 100644
 +                text = filesLabel + "  \u00B7  " + Formatters.bytes(usedBytes) + " used",
 +                style = MaterialTheme.typography.bodyMedium,
 +                color = Color.White.copy(alpha = 0.92f)
-+            )
-+            Text(
-+                text = "*Depends on Telegram's service and policy.",
-+                style = MaterialTheme.typography.labelSmall,
-+                color = Color.White.copy(alpha = 0.7f),
-+                modifier = Modifier.padding(top = 6.dp)
 +            )
 +        }
 +    }
@@ -3257,8 +3676,8 @@ index 9d020f7..d4b9132 100644
 +    Column(
 +        modifier = modifier
 +            .clip(shape)
-+            .background(MaterialTheme.colorScheme.surfaceContainer)
-+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), shape)
++            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
++            .border(1.dp, Color.White.copy(alpha = 0.11f), shape)
 +            .clickable(role = Role.Button, onClick = onClick)
 +            .padding(vertical = 16.dp, horizontal = 12.dp),
 +        horizontalAlignment = Alignment.CenterHorizontally,
@@ -3323,8 +3742,8 @@ index 9d020f7..d4b9132 100644
 +        modifier = Modifier
 +            .fillMaxWidth()
 +            .clip(shape)
-+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape)
++            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f))
++            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
 +            .clickable(role = Role.Button, onClick = onClick)
 +            .padding(horizontal = 12.dp, vertical = 11.dp),
 +        verticalAlignment = Alignment.CenterVertically
@@ -3333,9 +3752,9 @@ index 9d020f7..d4b9132 100644
 +            file = file,
 +            showDurationBadge = false,
 +            modifier = Modifier
-+                .width(72.dp)
-+                .height(52.dp)
-+                .clip(RoundedCornerShape(10.dp))
++                .width(92.dp)
++                .height(62.dp)
++                .clip(RoundedCornerShape(12.dp))
 +        )
 +        Spacer(Modifier.width(12.dp))
 +        Column(modifier = Modifier.weight(1f)) {
@@ -3571,6 +3990,19 @@ index 419ed4c..6c992a9 100644
      GALLERY(Route.Gallery, Res.string.nav_gallery, Icons.Outlined.Photo, Icons.Filled.Photo),
      SETTINGS(Route.Settings, Res.string.nav_settings, Icons.Outlined.Settings, Icons.Filled.Settings)
  }
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/onboarding/OnboardingUiState.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/onboarding/OnboardingUiState.kt
+index ddf2881..64d46d4 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/onboarding/OnboardingUiState.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/onboarding/OnboardingUiState.kt
+@@ -28,7 +28,7 @@ data class OnboardingUiState(
+     val backupConditionsAvailable: Boolean = true,
+     val backupPictures: Boolean = true,
+     val backupMovies: Boolean = false,
+-    val autoBackupEnabled: Boolean = true,
++    val autoBackupEnabled: Boolean = false,
+     val wifiOnly: Boolean = false,
+     val finishing: Boolean = false
+ )
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/MultiFilePicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/MultiFilePicker.kt
 index 0d87251..cfd82bd 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/MultiFilePicker.kt
@@ -3607,19 +4039,56 @@ index 6c857ca..992fc12 100644
                  .distinctUntilChanged()
                  .flatMapLatest { (latest, incoming) ->
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
-index 7c3c6e2..3b8a96a 100644
+index 7c3c6e2..aea7be9 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
-@@ -75,7 +75,7 @@ internal fun FloatingNavigationBar(
+@@ -4,6 +4,9 @@ import androidx.compose.animation.core.Spring
+ import androidx.compose.animation.core.animateDpAsState
+ import androidx.compose.animation.core.spring
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.luminance
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Row
+@@ -39,6 +42,7 @@ internal fun FloatingNavigationBar(
+     onSlotMeasured: (Int, DpRect) -> Unit
+ ) {
+     val entries = TopLevelDestination.entries
++    val isDarkBar = MaterialTheme.colorScheme.background.luminance() < 0.5f
+ 
+     val density = LocalDensity.current
+     val selectedSlot = slots[selectedIndex]
+@@ -74,10 +78,23 @@ internal fun FloatingNavigationBar(
+                                     GlassStyles.indicator(MaterialTheme.colorScheme.secondaryContainer)
                                  )
                              } else {
-                                 Modifier.background(
+-                                Modifier.background(
 -                                    color = MaterialTheme.colorScheme.secondaryContainer,
-+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                     shape = CircleShape
-                                 )
+-                                    shape = CircleShape
+-                                )
++                                if (isDarkBar) {
++                                    Modifier
++                                        .background(
++                                            color = Color(0xFF284C6E).copy(alpha = 0.88f),
++                                            shape = CircleShape
++                                        )
++                                        .border(
++                                            width = 1.dp,
++                                            color = Color.White.copy(alpha = 0.16f),
++                                            shape = CircleShape
++                                        )
++                                } else {
++                                    Modifier.background(
++                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
++                                        shape = CircleShape
++                                    )
++                                }
                              }
-@@ -92,7 +92,9 @@ internal fun FloatingNavigationBar(
+                         )
+                 )
+@@ -92,7 +109,9 @@ internal fun FloatingNavigationBar(
                          destination = destination,
                          selected = index == selectedIndex,
                          onClick = { if (index != selectedIndex) onNavigate(destination) },
@@ -3630,45 +4099,78 @@ index 7c3c6e2..3b8a96a 100644
                              val left = with(density) {
                                  coordinates.positionInParent().x.toDp()
                              }
-@@ -106,6 +108,6 @@ internal fun FloatingNavigationBar(
+@@ -106,6 +125,6 @@ internal fun FloatingNavigationBar(
      }
  }
  
 -private val BAR_HEIGHT = 64.dp
 -private val PILL_HEIGHT = 44.dp
-+private val BAR_HEIGHT = 68.dp
-+private val PILL_HEIGHT = 52.dp
++private val BAR_HEIGHT = 72.dp
++private val PILL_HEIGHT = 54.dp
  private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
-index 7dd3be2..1e84e0b 100644
+index 7dd3be2..607d883 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
-@@ -1,5 +1,6 @@
+@@ -1,17 +1,20 @@
  package com.drdisagree.teledrive.presentation.scaffold
  
 +import androidx.compose.foundation.BorderStroke
  import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.WindowInsets
  import androidx.compose.foundation.layout.navigationBars
-@@ -26,9 +27,13 @@ internal fun NavigationBarContainer(backdrop: GlassBackdrop?, content: @Composab
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.windowInsetsPadding
+ import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.LocalContentColor
++import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.CompositionLocalProvider
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.luminance
+ import androidx.compose.ui.input.pointer.pointerInput
+ import androidx.compose.ui.unit.dp
+ import com.drdisagree.teledrive.presentation.components.glass.GlassBackdrop
+@@ -23,12 +26,24 @@ internal fun NavigationBarContainer(backdrop: GlassBackdrop?, content: @Composab
+     val placement = Modifier
+         .windowInsetsPadding(WindowInsets.navigationBars)
+         .padding(horizontal = BAR_MARGIN, vertical = BAR_MARGIN)
++    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
      if (backdrop == null) {
++        val barColor = if (isDark) {
++            Color(0xFF13202D).copy(alpha = 0.88f)
++        } else {
++            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f)
++        }
++        val borderColor = if (isDark) {
++            Color.White.copy(alpha = 0.16f)
++        } else {
++            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)
++        }
          Surface(
              shape = RoundedCornerShape(BAR_CORNER),
 -            color = MaterialTheme.colorScheme.surfaceContainerHighest,
 -            tonalElevation = 3.dp,
 -            shadowElevation = 6.dp,
-+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.86f),
-+            border = BorderStroke(
-+                width = 1.dp,
-+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-+            ),
-+            tonalElevation = 2.dp,
-+            shadowElevation = 8.dp,
++            color = barColor,
++            border = BorderStroke(width = 1.dp, color = borderColor),
++            tonalElevation = if (isDark) 0.dp else 2.dp,
++            shadowElevation = 10.dp,
              modifier = placement,
              content = content
          )
+@@ -49,5 +64,5 @@ internal fun NavigationBarContainer(backdrop: GlassBackdrop?, content: @Composab
+     }
+ }
+ 
+-private val BAR_CORNER = 32.dp
++private val BAR_CORNER = 36.dp
+ private val BAR_MARGIN = 12.dp
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
-index 9016c68..147fcf9 100644
+index 9016c68..e2a1b77 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
 @@ -1,18 +1,12 @@
@@ -3693,24 +4195,32 @@ index 9016c68..147fcf9 100644
  import androidx.compose.foundation.selection.selectable
  import androidx.compose.foundation.shape.CircleShape
  import androidx.compose.material3.Icon
-@@ -24,6 +18,8 @@ import androidx.compose.ui.Alignment
+@@ -23,7 +17,11 @@ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
  import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.luminance
  import androidx.compose.ui.semantics.Role
 +import androidx.compose.ui.text.font.FontWeight
 +import androidx.compose.ui.text.style.TextOverflow
  import androidx.compose.ui.unit.dp
  import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
  import org.jetbrains.compose.resources.stringResource
-@@ -37,42 +33,36 @@ internal fun NavigationPillItem(
+@@ -35,44 +33,37 @@ internal fun NavigationPillItem(
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier
  ) {
++    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
++    val activeTint = if (isDark) Color(0xFF56B4FF) else MaterialTheme.colorScheme.primary
++    val inactiveTint = if (isDark) Color(0xFF9EB0C4) else MaterialTheme.colorScheme.onSurfaceVariant
      val contentColor by animateColorAsState(
-         targetValue = if (selected) {
+-        targetValue = if (selected) {
 -            MaterialTheme.colorScheme.onSecondaryContainer
-+            MaterialTheme.colorScheme.primary
-         } else {
-             MaterialTheme.colorScheme.onSurfaceVariant
-         },
+-        } else {
+-            MaterialTheme.colorScheme.onSurfaceVariant
+-        },
++        targetValue = if (selected) activeTint else inactiveTint,
          label = "navItemColor"
      )
 -    Row(
@@ -3744,7 +4254,7 @@ index 9016c68..147fcf9 100644
 +            imageVector = if (selected) destination.selectedIcon else destination.icon,
 +            contentDescription = null,
 +            tint = contentColor,
-+            modifier = Modifier.size(22.dp)
++            modifier = Modifier.size(24.dp)
 +        )
 +        Spacer(Modifier.height(2.dp))
          Text(
@@ -3761,7 +4271,7 @@ index 9016c68..147fcf9 100644
  }
  
 -private val ITEM_PADDING = 12.dp
-+private val ITEM_PADDING = 10.dp
++private val ITEM_PADDING = 8.dp
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/search/components/SearchSelectionActions.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/search/components/SearchSelectionActions.kt
 index a348e21..8b6e681 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/search/components/SearchSelectionActions.kt
@@ -3849,6 +4359,30 @@ index eff21c1..5891b26 100644
      }
  
      (updateState as? UpdateState.Available)?.let { available ->
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt
+index 68279db..46e03a1 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt
+@@ -47,9 +47,6 @@ fun PermissionsSection(permissionChecker: PermissionChecker) {
+                     onClick = {
+                         when {
+                             granted -> systemScreens.openAppSettings()
+-                            permission == AppPermission.UNRESTRICTED_BATTERY ->
+-                                systemScreens.openBatteryOptimization()
+-
+                             permission.isSpecialAccess -> systemScreens.openAllFilesAccess()
+                             else -> permissionRequester.request(listOf(permission)) {
+                                 statuses = permissionChecker.statuses()
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/components/PermissionRow.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/components/PermissionRow.kt
+index 0bda2c4..246483b 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/components/PermissionRow.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/components/PermissionRow.kt
+@@ -90,5 +90,4 @@ private fun AppPermission.icon(): ImageVector = when (this) {
+     AppPermission.MEDIA_VIDEO -> Icons.Filled.VideoLibrary
+     AppPermission.NOTIFICATIONS -> Icons.Filled.Notifications
+     AppPermission.ALL_FILES -> Icons.Filled.FolderOpen
+-    AppPermission.UNRESTRICTED_BATTERY -> Icons.Filled.BatteryStd
+ }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt
 index fd44aab..c0cc96b 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt
@@ -3947,7 +4481,7 @@ index 65aca39..e1d7b4e 100644
      }
  }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/SecuritySection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/SecuritySection.kt
-index 96e7166..2faf740 100644
+index 96e7166..4412f90 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/SecuritySection.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/SecuritySection.kt
 @@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
@@ -4036,7 +4570,7 @@ index 96e7166..2faf740 100644
      val capabilities = LocalPlatformCapabilities.current
      SettingsGroup(stringResource(Res.string.settings_group_privacy)) {
          add(visible = capabilities.supportsAppLock) {
-@@ -194,22 +259,19 @@ internal fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewMode
+@@ -194,22 +259,7 @@ internal fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewMode
                  onClick = { showLockTimeoutDialog = true }
              )
          }
@@ -4048,23 +4582,14 @@ index 96e7166..2faf740 100644
 -                    stringResource(Res.string.settings_block_screenshots_app_lock)
 -                } else {
 -                    stringResource(Res.string.settings_hides_app_screenshots_screen)
-+        add {
-+            SettingsClickRow(
-+                icon = Icons.Filled.Password,
-+                title = "Hidden Folder Lock",
-+                subtitle = when (activeHiddenLock) {
-+                    HiddenLockCrypto.TYPE_PIN -> "Custom PIN (+ Fingerprint)"
-+                    HiddenLockCrypto.TYPE_PATTERN -> "Custom Pattern (+ Fingerprint)"
-+                    else -> "System Lock (Default)"
-                 },
+-                },
 -                checked = prefs.blockScreenCapture || prefs.appLockEnabled,
 -                enabled = !prefs.appLockEnabled,
 -                onChange = { value ->
 -                    viewModel.update { it.copy(blockScreenCapture = value) }
 -                }
-+                onClick = { showHiddenLockDialog = true }
-             )
-         }
+-            )
+-        }
 +        // CloudVault v4: Dead 'Block screenshots' switch removed completely
          add {
              SettingsSwitchRow(
@@ -4117,7 +4642,44 @@ index b6aa9f1..df463b3 100644
  
      PlatformThemeSideEffects(darkTheme)
  
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt
+index 2dfad09..968ce36 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt
+@@ -289,6 +289,32 @@ fun TrashScreen(
+                     .then(dragSelect),
+                 contentPadding = padding.add(horizontal = 12.dp, top = 12.dp, bottom = 12.dp)
+             ) {
++                if (state.autoClearDays > 0) {
++                    item(key = "trash_auto_delete_banner") {
++                        Row(
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .padding(bottom = 12.dp)
++                                .clip(MaterialTheme.shapes.medium)
++                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f))
++                                .padding(horizontal = 14.dp, vertical = 10.dp),
++                            verticalAlignment = Alignment.CenterVertically
++                        ) {
++                            Icon(
++                                imageVector = Icons.Outlined.Delete,
++                                contentDescription = null,
++                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
++                                modifier = Modifier.size(18.dp)
++                            )
++                            Spacer(Modifier.width(10.dp))
++                            Text(
++                                text = "Items in Trash are automatically deleted after ${state.autoClearDays} days.",
++                                style = MaterialTheme.typography.bodySmall,
++                                color = MaterialTheme.colorScheme.onSecondaryContainer
++                            )
++                        }
++                    }
++                }
+                 itemsIndexed(
+                     state.rows,
+                     key = { _, row -> row.key }
+diff --git a/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 new file mode 100644
 index 0000000..9de7cb0
 --- /dev/null
