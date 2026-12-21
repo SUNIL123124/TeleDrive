@@ -51,10 +51,18 @@ jobs:
           git apply cloudvault.patch
           echo "Patch applied."
 
-      - name: Set version code
+      - name: Read app version and set version code
+        id: version
         run: |
           CODE=$((1000 + GITHUB_RUN_NUMBER))
           sed -i "s/^appVersionCode = .*/appVersionCode = \"${CODE}\"/" gradle/libs.versions.toml
+          APP_VER=$(grep '^appVersion = ' gradle/libs.versions.toml | head -n 1 | cut -d'"' -f2)
+          if [ -z "$APP_VER" ]; then
+            APP_VER="0.0.0"
+          fi
+          echo "app_version=${APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "app_code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "Detected CloudVault version: v${APP_VER} (code ${CODE})"
           grep -n "appVersion" gradle/libs.versions.toml
 
       - name: Build FFmpeg audio decoder
@@ -107,15 +115,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          APP_VER: ${{ steps.version.outputs.app_version }}
+          APP_CODE: ${{ steps.version.outputs.app_code }}
         run: |
           APK=$(find android/build/outputs/apk/release -name "*.apk" | head -n 1)
-          cp "$APK" CloudVault_v4.1_arm64-v8a.apk
-          ls -lh CloudVault_v4.1_arm64-v8a.apk
-          TAG="cloudvault-v4.1-build${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" CloudVault_v4.1_arm64-v8a.apk --title "CloudVault v4.1 (build ${GITHUB_RUN_NUMBER})" --notes "Signed release build for arm64-v8a. Installs over the previous build."
+          APK_NAME="CloudVault_v${APP_VER}_arm64-v8a.apk"
+          cp "$APK" "$APK_NAME"
+          ls -lh "$APK_NAME"
+          TAG="cloudvault-v${APP_VER}-build${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" "$APK_NAME" \
+            --title "CloudVault v${APP_VER} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Signed release build v${APP_VER} for arm64-v8a. Installs cleanly over the previous build."
           {
-            echo "### CloudVault v4.1 build ${GITHUB_RUN_NUMBER}"
-            echo "- Version code: $((1000 + GITHUB_RUN_NUMBER))"
+            echo "### CloudVault v${APP_VER} (build ${GITHUB_RUN_NUMBER})"
+            echo "- Version code: ${APP_CODE}"
             echo "- Signing fingerprint: $(cat keystore/fingerprint.txt)"
-            echo "- APK size: $(du -h CloudVault_v4.1_arm64-v8a.apk | cut -f1)"
+            echo "- APK size: $(du -h "$APK_NAME" | cut -f1)"
           } >> "$GITHUB_STEP_SUMMARY"
