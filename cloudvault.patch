@@ -11,7 +11,7 @@ index a78c520..8f92e9c 100644
      <uses-permission
          android:name="android.permission.READ_EXTERNAL_STORAGE"
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-index badbaba..bf89cc2 100644
+index badbaba..0cd904c 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 @@ -192,16 +192,99 @@ class AndroidThumbnailStore(
@@ -34,9 +34,9 @@ index badbaba..bf89cc2 100644
 +                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 +            }
 +            val raw = if (timeUs != null) {
-+                retriever.getFrameAtTime(timeUs, option)
++                val seeked = retriever.getFrameAtTime(timeUs, option)
 +                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-+                    ?: retriever.frameAtTime
++                if (timeUs <= 0L) seeked ?: retriever.frameAtTime else seeked
 +            } else {
 +                retriever.frameAtTime
 +            }
@@ -96,9 +96,9 @@ index badbaba..bf89cc2 100644
 +            val retriever = MediaMetadataRetriever()
 +            try {
 +                retriever.setDataSource(localFile.absolutePath)
-+                val raw = retriever.getFrameAtTime(timeUs, option)
++                val seeked = retriever.getFrameAtTime(timeUs, option)
 +                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-+                    ?: retriever.frameAtTime
++                val raw = if (timeUs <= 0L) seeked ?: retriever.frameAtTime else seeked
 +                raw?.let(::scaledToFit)
 +            } catch (_: Throwable) {
 +                null
@@ -1062,14 +1062,14 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..b45e6b0 100644
+index f1acc86..7e2b125 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "4.3.0"
++appVersion = "4.4.0"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
 +appVersionCode = "19"
@@ -2021,7 +2021,7 @@ index 0000000..44dc918
 +    }
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
-index a8d802a..3740d88 100644
+index a8d802a..42b7b98 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 @@ -1,18 +1,42 @@
@@ -2201,7 +2201,7 @@ index a8d802a..3740d88 100644
                  Spacer(Modifier.height(24.dp))
              }
          }
-@@ -186,3 +326,143 @@ private fun InfoRow(
+@@ -186,3 +326,147 @@ private fun InfoRow(
          )
      }
  }
@@ -2239,9 +2239,9 @@ index a8d802a..3740d88 100644
 +
 +    val safeMaxMs = totalDurationMs.coerceAtLeast(1_000L)
 +
-+    // Smooth live scrubbing: debounce slightly while sliding so frames update every second
-+    LaunchedEffect(sliderPos.toLong() / 1000L, durationLoaded) {
-+        if (!durationLoaded) return@LaunchedEffect
++    // Smooth live scrubbing for local files only; remote Telegram files fetch on release / -1s / +1s
++    LaunchedEffect(sliderPos.toLong() / 1000L, durationLoaded, file.hasLocalCopy) {
++        if (!durationLoaded || !file.hasLocalCopy) return@LaunchedEffect
 +        kotlinx.coroutines.delay(140L)
 +        requestedSecond = (sliderPos.toLong() / 1000L)
 +    }
@@ -2251,7 +2251,7 @@ index a8d802a..3740d88 100644
 +        loading = true
 +        val ms = (requestedSecond * 1000L).coerceIn(0L, safeMaxMs)
 +        val bytes = runCatching {
-+            thumbnailStore.extractVideoFrameBytes(file.id, ms, exact = true)
++            thumbnailStore.extractVideoFrameBytes(file.id, ms, exact = file.hasLocalCopy)
 +        }.getOrNull()
 +        if (bytes != null) {
 +            frameBytes = bytes
@@ -2262,6 +2262,10 @@ index a8d802a..3740d88 100644
 +                }.getOrNull()
 +            }
 +            previewFile = temp
++        } else {
++            frameBytes = null
++            previewFile?.delete()
++            previewFile = null
 +        }
 +        loading = false
 +    }
@@ -3164,7 +3168,7 @@ index 06e66b7..a8be346 100644
  
      fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-index 9d020f7..22f177e 100644
+index 9d020f7..57044a9 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 @@ -21,12 +21,37 @@ import androidx.compose.foundation.layout.padding
@@ -3517,7 +3521,7 @@ index 9d020f7..22f177e 100644
                              )
                          }
                      }
-@@ -426,23 +373,287 @@ fun HomeScreen(
+@@ -426,23 +373,290 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -3741,23 +3745,26 @@ index 9d020f7..22f177e 100644
 +    Row(
 +        modifier = Modifier
 +            .fillMaxWidth()
++            .height(84.dp)
 +            .clip(shape)
 +            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f))
 +            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
-+            .clickable(role = Role.Button, onClick = onClick)
-+            .padding(horizontal = 12.dp, vertical = 11.dp),
++            .clickable(role = Role.Button, onClick = onClick),
 +        verticalAlignment = Alignment.CenterVertically
 +    ) {
 +        FileThumbnail(
 +            file = file,
 +            showDurationBadge = false,
 +            modifier = Modifier
-+                .width(92.dp)
-+                .height(62.dp)
-+                .clip(RoundedCornerShape(12.dp))
++                .width(126.dp)
++                .height(84.dp)
 +        )
 +        Spacer(Modifier.width(12.dp))
-+        Column(modifier = Modifier.weight(1f)) {
++        Column(
++            modifier = Modifier
++                .weight(1f)
++                .padding(end = 14.dp)
++        ) {
 +            Text(
 +                text = file.name,
 +                style = MaterialTheme.typography.bodyLarge,
@@ -3949,46 +3956,90 @@ index 3d300b0..4af0c3a 100644
      data object Gallery : Route
  
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/TopLevelDestination.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/TopLevelDestination.kt
-index 419ed4c..6c992a9 100644
+index 419ed4c..a5e3e26 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/TopLevelDestination.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/TopLevelDestination.kt
-@@ -2,20 +2,20 @@ package com.drdisagree.teledrive.presentation.navigation
+@@ -1,21 +1,53 @@
+ package com.drdisagree.teledrive.presentation.navigation
  
- import org.jetbrains.compose.resources.StringResource
+-import org.jetbrains.compose.resources.StringResource
  import androidx.compose.material.icons.Icons
 -import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 -import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
- import androidx.compose.material.icons.filled.Home
- import androidx.compose.material.icons.filled.Photo
-+import androidx.compose.material.icons.filled.PlayCircle
- import androidx.compose.material.icons.filled.Settings
- import androidx.compose.material.icons.outlined.Home
- import androidx.compose.material.icons.outlined.Photo
-+import androidx.compose.material.icons.outlined.PlayCircle
- import androidx.compose.material.icons.outlined.Settings
+-import androidx.compose.material.icons.filled.Home
+-import androidx.compose.material.icons.filled.Photo
+-import androidx.compose.material.icons.filled.Settings
+-import androidx.compose.material.icons.outlined.Home
+-import androidx.compose.material.icons.outlined.Photo
+-import androidx.compose.material.icons.outlined.Settings
++import androidx.compose.material.icons.rounded.Home
++import androidx.compose.material.icons.rounded.Image
++import androidx.compose.material.icons.rounded.Settings
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.PathFillType
++import androidx.compose.ui.graphics.SolidColor
  import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.graphics.vector.path
++import androidx.compose.ui.unit.dp
  import com.drdisagree.teledrive.resources.Res
 -import com.drdisagree.teledrive.resources.nav_files
  import com.drdisagree.teledrive.resources.nav_gallery
  import com.drdisagree.teledrive.resources.nav_home
  import com.drdisagree.teledrive.resources.nav_settings
 +import com.drdisagree.teledrive.resources.nav_videos
++import org.jetbrains.compose.resources.StringResource
++
++private val VideoRectIcon: ImageVector by lazy {
++    ImageVector.Builder(
++        name = "VideoRect",
++        defaultWidth = 24.dp,
++        defaultHeight = 24.dp,
++        viewportWidth = 24f,
++        viewportHeight = 24f
++    ).apply {
++        path(
++            fill = SolidColor(Color.Black),
++            pathFillType = PathFillType.EvenOdd
++        ) {
++            // Rounded rectangle body (2..22, 4..20, radius 3.5)
++            moveTo(5.5f, 4f)
++            lineTo(18.5f, 4f)
++            curveTo(20.43f, 4f, 22f, 5.57f, 22f, 7.5f)
++            lineTo(22f, 16.5f)
++            curveTo(22f, 18.43f, 20.43f, 20f, 18.5f, 20f)
++            lineTo(5.5f, 20f)
++            curveTo(3.57f, 20f, 2f, 18.43f, 2f, 16.5f)
++            lineTo(2f, 7.5f)
++            curveTo(2f, 5.57f, 3.57f, 4f, 5.5f, 4f)
++            close()
++            // Centered cutout play triangle
++            moveTo(10f, 8.6f)
++            lineTo(16f, 12f)
++            lineTo(10f, 15.4f)
++            close()
++        }
++    }.build()
++}
  
  enum class TopLevelDestination(
      val route: Route,
-@@ -24,12 +24,7 @@ enum class TopLevelDestination(
+@@ -23,13 +55,8 @@ enum class TopLevelDestination(
+     val icon: ImageVector,
      val selectedIcon: ImageVector
  ) {
-     HOME(Route.Home, Res.string.nav_home, Icons.Outlined.Home, Icons.Filled.Home),
+-    HOME(Route.Home, Res.string.nav_home, Icons.Outlined.Home, Icons.Filled.Home),
 -    FILES(
 -        Route.Files(),
 -        Res.string.nav_files,
 -        Icons.AutoMirrored.Outlined.InsertDriveFile,
 -        Icons.AutoMirrored.Filled.InsertDriveFile
 -    ),
-+    VIDEOS(Route.Videos, Res.string.nav_videos, Icons.Outlined.PlayCircle, Icons.Filled.PlayCircle),
-     GALLERY(Route.Gallery, Res.string.nav_gallery, Icons.Outlined.Photo, Icons.Filled.Photo),
-     SETTINGS(Route.Settings, Res.string.nav_settings, Icons.Outlined.Settings, Icons.Filled.Settings)
+-    GALLERY(Route.Gallery, Res.string.nav_gallery, Icons.Outlined.Photo, Icons.Filled.Photo),
+-    SETTINGS(Route.Settings, Res.string.nav_settings, Icons.Outlined.Settings, Icons.Filled.Settings)
++    HOME(Route.Home, Res.string.nav_home, Icons.Rounded.Home, Icons.Rounded.Home),
++    VIDEOS(Route.Videos, Res.string.nav_videos, VideoRectIcon, VideoRectIcon),
++    GALLERY(Route.Gallery, Res.string.nav_gallery, Icons.Rounded.Image, Icons.Rounded.Image),
++    SETTINGS(Route.Settings, Res.string.nav_settings, Icons.Rounded.Settings, Icons.Rounded.Settings)
  }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/onboarding/OnboardingUiState.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/onboarding/OnboardingUiState.kt
 index ddf2881..64d46d4 100644
@@ -4039,7 +4090,7 @@ index 6c857ca..992fc12 100644
                  .distinctUntilChanged()
                  .flatMapLatest { (latest, incoming) ->
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
-index 7c3c6e2..aea7be9 100644
+index 7c3c6e2..fbbd2e1 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 @@ -4,6 +4,9 @@ import androidx.compose.animation.core.Spring
@@ -4060,7 +4111,7 @@ index 7c3c6e2..aea7be9 100644
  
      val density = LocalDensity.current
      val selectedSlot = slots[selectedIndex]
-@@ -74,10 +78,23 @@ internal fun FloatingNavigationBar(
+@@ -74,10 +78,29 @@ internal fun FloatingNavigationBar(
                                      GlassStyles.indicator(MaterialTheme.colorScheme.secondaryContainer)
                                  )
                              } else {
@@ -4080,15 +4131,21 @@ index 7c3c6e2..aea7be9 100644
 +                                            shape = CircleShape
 +                                        )
 +                                } else {
-+                                    Modifier.background(
-+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-+                                        shape = CircleShape
-+                                    )
++                                    Modifier
++                                        .background(
++                                            color = Color(0xFFB3D8FF),
++                                            shape = CircleShape
++                                        )
++                                        .border(
++                                            width = 1.dp,
++                                            color = Color(0xFF0077CC).copy(alpha = 0.30f),
++                                            shape = CircleShape
++                                        )
 +                                }
                              }
                          )
                  )
-@@ -92,7 +109,9 @@ internal fun FloatingNavigationBar(
+@@ -92,7 +115,9 @@ internal fun FloatingNavigationBar(
                          destination = destination,
                          selected = index == selectedIndex,
                          onClick = { if (index != selectedIndex) onNavigate(destination) },
@@ -4099,7 +4156,7 @@ index 7c3c6e2..aea7be9 100644
                              val left = with(density) {
                                  coordinates.positionInParent().x.toDp()
                              }
-@@ -106,6 +125,6 @@ internal fun FloatingNavigationBar(
+@@ -106,6 +131,6 @@ internal fun FloatingNavigationBar(
      }
  }
  
@@ -4170,7 +4227,7 @@ index 7dd3be2..607d883 100644
 +private val BAR_CORNER = 36.dp
  private val BAR_MARGIN = 12.dp
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
-index 9016c68..e2a1b77 100644
+index 9016c68..759d7dd 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
 @@ -1,18 +1,12 @@
@@ -4212,7 +4269,7 @@ index 9016c68..e2a1b77 100644
      modifier: Modifier = Modifier
  ) {
 +    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-+    val activeTint = if (isDark) Color(0xFF56B4FF) else MaterialTheme.colorScheme.primary
++    val activeTint = if (isDark) Color(0xFF56B4FF) else Color(0xFF0060B8)
 +    val inactiveTint = if (isDark) Color(0xFF9EB0C4) else MaterialTheme.colorScheme.onSurfaceVariant
      val contentColor by animateColorAsState(
 -        targetValue = if (selected) {
