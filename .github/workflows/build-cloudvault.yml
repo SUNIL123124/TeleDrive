@@ -62,7 +62,7 @@ jobs:
           fi
           echo "app_version=${APP_VER}" >> "$GITHUB_OUTPUT"
           echo "app_code=${CODE}" >> "$GITHUB_OUTPUT"
-          echo "Detected CloudVault version: v${APP_VER} (code ${CODE})"
+          echo "Detected CloudVault version: v${APP_VER} (internal code ${CODE})"
           grep -n "appVersion" gradle/libs.versions.toml
 
       - name: Build FFmpeg audio decoder
@@ -122,13 +122,17 @@ jobs:
           APK_NAME="CloudVault_v${APP_VER}_arm64-v8a.apk"
           cp "$APK" "$APK_NAME"
           ls -lh "$APK_NAME"
-          TAG="cloudvault-v${APP_VER}-build${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "$APK_NAME" \
-            --title "CloudVault v${APP_VER} (build ${GITHUB_RUN_NUMBER})" \
-            --notes "Signed release build v${APP_VER} for arm64-v8a. Installs cleanly over the previous build."
+          TAG="cloudvault-v${APP_VER}"
+          TITLE="CloudVault v${APP_VER}"
+          NOTES="Signed release ${TITLE} for arm64-v8a. Installs cleanly over the previous version."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_NAME" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$APK_NAME" --title "$TITLE" --notes "$NOTES"
+          fi
           {
-            echo "### CloudVault v${APP_VER} (build ${GITHUB_RUN_NUMBER})"
-            echo "- Version code: ${APP_CODE}"
+            echo "### ${TITLE}"
             echo "- Signing fingerprint: $(cat keystore/fingerprint.txt)"
             echo "- APK size: $(du -h "$APK_NAME" | cut -f1)"
           } >> "$GITHUB_STEP_SUMMARY"
