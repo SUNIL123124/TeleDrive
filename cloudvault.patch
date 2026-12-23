@@ -10,11 +10,48 @@ index a78c520..8f92e9c 100644
      <uses-permission android:name="android.permission.USE_BIOMETRIC" />
      <uses-permission
          android:name="android.permission.READ_EXTERNAL_STORAGE"
+diff --git a/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt b/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
+index b634380..615d225 100644
+--- a/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
++++ b/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
+@@ -7,6 +7,7 @@ import coil3.SingletonImageLoader
+ import com.drdisagree.teledrive.core.common.AppNotifications
+ import com.drdisagree.teledrive.core.common.SafeLog
+ import com.drdisagree.teledrive.core.logging.DebugLogController
++import com.drdisagree.teledrive.core.logging.DebugLogRecorder
+ import com.drdisagree.teledrive.core.proxy.ProxyFailover
+ import com.drdisagree.teledrive.core.telegram.ForegroundReconnector
+ import com.drdisagree.teledrive.core.telegram.TelegramClient
+@@ -55,6 +56,8 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
+ 
+     private val debugLogController: DebugLogController by inject()
+ 
++    private val debugLogRecorder: DebugLogRecorder by inject()
++
+     private val telegramClient: TelegramClient by inject()
+ 
+     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+@@ -78,6 +81,15 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
+             reconnect = telegramClient::reconnect
+         ).register(this)
+         debugLogController.start(applicationScope, alwaysVerbose = BuildConfig.DEBUG)
++        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
++        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
++            if (SafeLog.verbose) {
++                runCatching {
++                    debugLogRecorder.write('E', "Crash", "Uncaught exception on thread ${thread.name}", throwable)
++                }
++            }
++            previousHandler?.uncaughtException(thread, throwable)
++        }
+         applicationScope.launch {
+             transferRepository.recoverOrphanedTransfers()
+             fileRepository.sweepImportOrphans()
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-index badbaba..0cd904c 100644
+index badbaba..59a6174 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-@@ -192,16 +192,99 @@ class AndroidThumbnailStore(
+@@ -192,16 +192,130 @@ class AndroidThumbnailStore(
      private suspend fun hasThumbnail(fileId: String): Boolean =
          thumbnailDao.byFileId(fileId)?.let { File(it.path).exists() } == true
  
@@ -46,27 +83,21 @@ index badbaba..0cd904c 100644
          }
      }
  
-+    override suspend fun videoDurationMs(fileId: String): Long? = withContext(Dispatchers.IO) {
-+        val entity = fileDao.byId(fileId) ?: return@withContext null
-+        entity.durationMs?.takeIf { it > 0L }?.let { return@withContext it }
-+        val localFile = entity.localPath?.let { File(it) }?.takeIf { it.exists() }
-+        if (localFile != null) {
-+            val retriever = MediaMetadataRetriever()
-+            try {
-+                retriever.setDataSource(localFile.absolutePath)
-+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-+                    ?.toLongOrNull()
-+                    ?.takeIf { it > 0L }
-+            } catch (_: Throwable) {
-+                null
-+            } finally {
-+                runCatching { retriever.release() }
-+            }
-+        } else {
-+            streamedFrameSource.grab(entity) { source ->
++    override suspend fun videoDurationMs(fileId: String): Long? =
++        readVideoDurationMs(fileId, userInitiated = false)
++
++    override suspend fun pickerVideoDurationMs(fileId: String): Long? =
++        readVideoDurationMs(fileId, userInitiated = true)
++
++    private suspend fun readVideoDurationMs(fileId: String, userInitiated: Boolean): Long? =
++        withContext(Dispatchers.IO) {
++            val entity = fileDao.byId(fileId) ?: return@withContext null
++            entity.durationMs?.takeIf { it > 0L }?.let { return@withContext it }
++            val localFile = entity.localPath?.let { File(it) }?.takeIf { it.exists() }
++            if (localFile != null) {
 +                val retriever = MediaMetadataRetriever()
 +                try {
-+                    retriever.setDataSource(ByteSourceMediaDataSource(source))
++                    retriever.setDataSource(localFile.absolutePath)
 +                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
 +                        ?.toLongOrNull()
 +                        ?.takeIf { it > 0L }
@@ -75,16 +106,37 @@ index badbaba..0cd904c 100644
 +                } finally {
 +                    runCatching { retriever.release() }
 +                }
++            } else {
++                streamedFrameSource.grabWithReason(entity, userInitiated = userInitiated) { source ->
++                    val retriever = MediaMetadataRetriever()
++                    try {
++                        retriever.setDataSource(ByteSourceMediaDataSource(source))
++                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
++                            ?.toLongOrNull()
++                            ?.takeIf { it > 0L }
++                    } catch (_: Throwable) {
++                        null
++                    } finally {
++                        runCatching { retriever.release() }
++                    }
++                }.value
 +            }
 +        }
-+    }
 +
 +    override suspend fun extractVideoFrameBytes(
 +        fileId: String,
 +        positionMs: Long,
 +        exact: Boolean
-+    ): ByteArray? = withContext(Dispatchers.IO) {
-+        val entity = fileDao.byId(fileId) ?: return@withContext null
++    ): ByteArray? = extractVideoFrameResult(fileId, positionMs, exact, userInitiated = true).bytes
++
++    override suspend fun extractVideoFrameResult(
++        fileId: String,
++        positionMs: Long,
++        exact: Boolean,
++        userInitiated: Boolean
++    ): VideoFrameResult = withContext(Dispatchers.IO) {
++        val entity = fileDao.byId(fileId)
++            ?: return@withContext VideoFrameResult(null, "Video not found.")
 +        val timeUs = positionMs.coerceAtLeast(0L) * 1000L
 +        val localFile = entity.localPath?.let { File(it) }?.takeIf { it.exists() }
 +        val option = if (exact) {
@@ -92,9 +144,9 @@ index badbaba..0cd904c 100644
 +        } else {
 +            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 +        }
-+        val frame = if (localFile != null) {
++        if (localFile != null) {
 +            val retriever = MediaMetadataRetriever()
-+            try {
++            val frame = try {
 +                retriever.setDataSource(localFile.absolutePath)
 +                val seeked = retriever.getFrameAtTime(timeUs, option)
 +                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
@@ -105,18 +157,34 @@ index badbaba..0cd904c 100644
 +            } finally {
 +                runCatching { retriever.release() }
 +            }
-+        } else {
-+            streamedFrameSource.grab(entity) { source ->
-+                runCatching { streamedVideoFrame(source, timeUs, exact) }.getOrNull()
++            return@withContext if (frame != null) {
++                VideoFrameResult(toJpeg(frame), null)
++            } else {
++                VideoFrameResult(null, "Could not decode a frame at this timestamp. Try moving the slider or Retry.")
 +            }
 +        }
-+        frame?.let(::toJpeg)
++
++        val result = streamedFrameSource.grabWithReason(entity, userInitiated = userInitiated) { source ->
++            runCatching { streamedVideoFrame(source, timeUs, exact) }.getOrNull()
++        }
++        val frame = result.value
++        if (frame != null) {
++            return@withContext VideoFrameResult(toJpeg(frame), null)
++        }
++        val message = when (result.error) {
++            StreamFrameError.OFFLINE -> "No internet connection. Check your network and tap Retry."
++            StreamFrameError.BUSY -> "This video is playing or downloading right now. Pause it and tap Retry."
++            StreamFrameError.TIMEOUT -> "Timed out after 45s loading this frame. Try another timestamp or Retry."
++            StreamFrameError.NOT_FOUND -> "Could not access video stream from Telegram."
++            else -> "Could not decode a frame at this timestamp. Try moving the slider slightly or Retry."
++        }
++        VideoFrameResult(null, message)
 +    }
 +
      private fun scaledToFit(frame: Bitmap, maxEdge: Int = MAX_DIMENSION): Bitmap {
          val longest = maxOf(frame.width, frame.height)
          if (longest <= maxEdge) return frame
-@@ -216,6 +299,16 @@ class AndroidThumbnailStore(
+@@ -216,6 +330,16 @@ class AndroidThumbnailStore(
          return scaled
      }
  
@@ -1062,14 +1130,14 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..7e2b125 100644
+index f1acc86..faf742a 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "4.4.0"
++appVersion = "4.5.0"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
 +appVersionCode = "19"
@@ -1163,11 +1231,209 @@ index d76f355..0f2b973 100644
      val themeStyle: ThemeStyle = ThemeStyle.VIBRANT,
      val pureBlack: Boolean = false,
      val liquidGlass: Boolean = false,
+diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/StreamedFrameSource.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/StreamedFrameSource.kt
+index 6c8e4c6..2c8a843 100644
+--- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/StreamedFrameSource.kt
++++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/StreamedFrameSource.kt
+@@ -10,10 +10,26 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
+ import com.drdisagree.teledrive.data.local.dao.FilePartDao
+ import com.drdisagree.teledrive.data.local.entity.FileEntity
+ import java.util.concurrent.ConcurrentHashMap
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.NonCancellable
+ import kotlinx.coroutines.sync.Semaphore
+ import kotlinx.coroutines.sync.withPermit
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
++
++enum class StreamFrameError {
++    NONE,
++    OFFLINE,
++    BUSY,
++    TIMEOUT,
++    NOT_FOUND,
++    FAILED
++}
++
++data class StreamFrameResult<T : Any>(
++    val value: T? = null,
++    val error: StreamFrameError = if (value != null) StreamFrameError.NONE else StreamFrameError.FAILED
++)
+ 
+ class StreamedFrameSource(
+     private val telegramClient: TelegramClient,
+@@ -24,20 +40,50 @@ class StreamedFrameSource(
+ ) {
+ 
+     private val semaphore = Semaphore(1)
+-    private val failures = ConcurrentHashMap.newKeySet<String>()
++    private val failureCooldowns = ConcurrentHashMap<String, Long>()
+ 
+-    suspend fun <T : Any> grab(entity: FileEntity, frameOf: suspend (MediaByteSource) -> T?): T? {
+-        if (!MimeTypes.isVideo(entity.mimeType) || entity.id in failures) return null
+-        if (networkMonitor.currentStatus() != NetworkStatus.UNMETERED) return null
+-        val parts = partsOf(entity) ?: return null
++    suspend fun <T : Any> grab(
++        entity: FileEntity,
++        frameOf: suspend (MediaByteSource) -> T?
++    ): T? = grabWithReason(entity, userInitiated = false, frameOf = frameOf).value
++
++    suspend fun <T : Any> grabWithReason(
++        entity: FileEntity,
++        userInitiated: Boolean = false,
++        frameOf: suspend (MediaByteSource) -> T?
++    ): StreamFrameResult<T> {
++        if (!MimeTypes.isVideo(entity.mimeType)) return StreamFrameResult(null, StreamFrameError.NOT_FOUND)
++
++        if (!userInitiated) {
++            val failedAt = failureCooldowns[entity.id]
++            if (failedAt != null && System.currentTimeMillis() - failedAt < FAILURE_COOLDOWN_MS) {
++                return StreamFrameResult(null, StreamFrameError.FAILED)
++            }
++        }
++
++        val network = networkMonitor.currentStatus()
++        if (network == NetworkStatus.UNAVAILABLE) {
++            return StreamFrameResult(null, StreamFrameError.OFFLINE)
++        }
++        if (!userInitiated && network != NetworkStatus.UNMETERED) {
++            return StreamFrameResult(null, StreamFrameError.OFFLINE)
++        }
++
++        val parts = partsOf(entity) ?: return StreamFrameResult(null, StreamFrameError.NOT_FOUND)
+         val key = if (entity.isEncrypted) {
+-            driveKeys.get(entity.chatId) ?: return null
++            driveKeys.get(entity.chatId) ?: return StreamFrameResult(null, StreamFrameError.FAILED)
+         } else {
+             null
+         }
+ 
++        val budget = when {
++            userInitiated && network == NetworkStatus.UNMETERED -> PICKER_WIFI_BYTE_BUDGET
++            userInitiated -> PICKER_METERED_BYTE_BUDGET
++            else -> BG_BYTE_BUDGET
++        }
++
+         return semaphore.withPermit {
+-            withContext(NonCancellable) { grabFrom(entity, parts, key, frameOf) }
++            grabFrom(entity, parts, key, budget, userInitiated, frameOf)
+         }
+     }
+ 
+@@ -45,11 +91,15 @@ class StreamedFrameSource(
+         entity: FileEntity,
+         parts: List<MediaPart>,
+         key: ByteArray?,
++        byteBudget: Long,
++        userInitiated: Boolean,
+         frameOf: suspend (MediaByteSource) -> T?
+-    ): T? {
++    ): StreamFrameResult<T> {
+         val first = runCatching { telegramClient.resolveFile(parts.first().remoteFileId) }.getOrNull()
+-            ?: return null
+-        if (first.isDownloadingActive || telegramClient.isFileClaimed(first.fileId)) return null
++            ?: return StreamFrameResult(null, StreamFrameError.NOT_FOUND)
++        if (first.isDownloadingActive || telegramClient.isFileClaimed(first.fileId)) {
++            return StreamFrameResult(null, StreamFrameError.BUSY)
++        }
+ 
+         val claimsBefore = telegramClient.fileClaimCount(first.fileId)
+         val interfered = {
+@@ -63,29 +113,54 @@ class StreamedFrameSource(
+             parts,
+             entity.isEncrypted,
+             key,
+-            byteBudget = BYTE_BUDGET,
++            byteBudget = byteBudget,
+             interfered = interfered
+         )
+ 
+-        val frame = try {
+-            runCatching { frameOf(source) }.getOrNull()
++        var timedOut = false
++        val frame: T? = try {
++            val result = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
++                runCatching { frameOf(source) }.getOrElse { err ->
++                    if (err is CancellationException) throw err
++                    null
++                }
++            }
++            if (result == null && System.currentTimeMillis() - startedAt >= REQUEST_TIMEOUT_MS - 500L) {
++                timedOut = true
++            }
++            result
+         } finally {
+-            source.close()
+-            if (!interfered()) {
+-                source.freshRemoteFileIds.forEach { remoteFileId ->
+-                    runCatching { telegramClient.deleteLocalCopy(remoteFileId) }
++            withContext(NonCancellable) {
++                source.close()
++                if (!interfered()) {
++                    source.freshRemoteFileIds.forEach { remoteFileId ->
++                        runCatching { telegramClient.deleteLocalCopy(remoteFileId) }
++                    }
+                 }
+             }
+         }
+ 
+         SafeLog.d(
+             TAG,
+-            "Stream frame ${entity.id}: ${if (frame != null) "ok" else "failed"}, " +
+-                    "${source.requestedBytes / 1024} KiB requested of ${entity.sizeBytes / 1024} KiB " +
++            "Stream frame ${entity.id} (user=$userInitiated): ${if (frame != null) "ok" else if (timedOut) "timeout" else "failed"}, " +
++                    "${source.requestedBytes / 1024} KiB of ${entity.sizeBytes / 1024} KiB (budget ${byteBudget / 1024} KiB) " +
+                     "in ${System.currentTimeMillis() - startedAt} ms"
+         )
+-        if (frame == null && !interfered()) failures += entity.id
+-        return frame
++        if (frame != null) {
++            failureCooldowns.remove(entity.id)
++            return StreamFrameResult(frame, StreamFrameError.NONE)
++        }
++        if (!userInitiated && !interfered()) {
++            failureCooldowns[entity.id] = System.currentTimeMillis()
++        }
++        return StreamFrameResult(
++            null,
++            when {
++                timedOut -> StreamFrameError.TIMEOUT
++                interfered() -> StreamFrameError.BUSY
++                else -> StreamFrameError.FAILED
++            }
++        )
+     }
+ 
+     private suspend fun partsOf(entity: FileEntity): List<MediaPart>? {
+@@ -104,6 +179,10 @@ class StreamedFrameSource(
+ 
+     private companion object {
+         const val TAG = "StreamedFrameSource"
+-        const val BYTE_BUDGET = 16L * 1024 * 1024
++        const val BG_BYTE_BUDGET = 16L * 1024 * 1024
++        const val PICKER_METERED_BYTE_BUDGET = 48L * 1024 * 1024
++        const val PICKER_WIFI_BYTE_BUDGET = 128L * 1024 * 1024
++        const val FAILURE_COOLDOWN_MS = 120_000L
++        const val REQUEST_TIMEOUT_MS = 45_000L
+     }
+ }
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
-index f642318..cd4792c 100644
+index f642318..cf2ae6f 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
 +++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
-@@ -13,4 +13,10 @@ interface ThumbnailStore {
+@@ -2,6 +2,11 @@ package com.drdisagree.teledrive.core.media
+ 
+ import java.io.File
+ 
++data class VideoFrameResult(
++    val bytes: ByteArray? = null,
++    val errorMessage: String? = null
++)
++
+ interface ThumbnailStore {
+ 
+     suspend fun thumbnailBytes(fileId: String): ByteArray?
+@@ -13,4 +18,22 @@ interface ThumbnailStore {
      suspend fun storeFromDecrypted(fileId: String, plain: File)
  
      suspend fun storeFromStream(fileId: String, parts: List<MediaPart>, encrypted: Boolean)
@@ -1176,7 +1442,19 @@ index f642318..cd4792c 100644
 +
 +    suspend fun videoDurationMs(fileId: String): Long? = null
 +
++    suspend fun pickerVideoDurationMs(fileId: String): Long? = videoDurationMs(fileId)
++
 +    suspend fun extractVideoFrameBytes(fileId: String, positionMs: Long, exact: Boolean = false): ByteArray? = null
++
++    suspend fun extractVideoFrameResult(
++        fileId: String,
++        positionMs: Long,
++        exact: Boolean = false,
++        userInitiated: Boolean = false
++    ): VideoFrameResult = VideoFrameResult(
++        bytes = extractVideoFrameBytes(fileId, positionMs, exact),
++        errorMessage = null
++    )
  }
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/security/AppLockManager.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/security/AppLockManager.kt
 index 864c76f..daaf8bb 100644
@@ -2021,7 +2299,7 @@ index 0000000..44dc918
 +    }
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
-index a8d802a..42b7b98 100644
+index a8d802a..e2e207a 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 @@ -1,18 +1,42 @@
@@ -2201,7 +2479,7 @@ index a8d802a..42b7b98 100644
                  Spacer(Modifier.height(24.dp))
              }
          }
-@@ -186,3 +326,147 @@ private fun InfoRow(
+@@ -186,3 +326,173 @@ private fun InfoRow(
          )
      }
  }
@@ -2215,46 +2493,62 @@ index a8d802a..42b7b98 100644
 +) {
 +    var totalDurationMs by remember(file.id) { mutableStateOf(file.durationMs?.takeIf { it > 0L } ?: 0L) }
 +    var durationLoaded by remember(file.id) { mutableStateOf(totalDurationMs > 0L) }
++    var durationFailed by remember(file.id) { mutableStateOf(false) }
 +    var sliderPos by remember(file.id) { mutableFloatStateOf(0f) }
 +    var requestedSecond by remember(file.id) { mutableStateOf(0L) }
++    var retryTick by remember(file.id) { mutableStateOf(0) }
 +    var loading by remember(file.id) { mutableStateOf(true) }
 +    var frameBytes by remember(file.id) { mutableStateOf<ByteArray?>(null) }
++    var errorMessage by remember(file.id) { mutableStateOf<String?>(null) }
 +    var previewFile by remember(file.id) { mutableStateOf<File?>(null) }
 +
 +    DisposableEffect(file.id) {
 +        onDispose { runCatching { previewFile?.delete() } }
 +    }
 +
-+    LaunchedEffect(file.id) {
++    LaunchedEffect(file.id, retryTick) {
 +        if (!durationLoaded) {
-+            val realDuration = runCatching { thumbnailStore.videoDurationMs(file.id) }.getOrNull()
++            loading = true
++            durationFailed = false
++            errorMessage = null
++            val realDuration = runCatching { thumbnailStore.pickerVideoDurationMs(file.id) }.getOrNull()
 +            if (realDuration != null && realDuration > 0L) {
 +                totalDurationMs = realDuration
++                durationLoaded = true
 +            } else {
-+                totalDurationMs = 60_000L
++                durationFailed = true
++                errorMessage = "Could not read video duration. Check your network and tap Retry."
++                loading = false
 +            }
-+            durationLoaded = true
 +        }
 +    }
 +
 +    val safeMaxMs = totalDurationMs.coerceAtLeast(1_000L)
 +
-+    // Smooth live scrubbing for local files only; remote Telegram files fetch on release / -1s / +1s
++    // Smooth live scrubbing for local files only; remote Telegram files fetch on release / -1s / +1s / Retry
 +    LaunchedEffect(sliderPos.toLong() / 1000L, durationLoaded, file.hasLocalCopy) {
 +        if (!durationLoaded || !file.hasLocalCopy) return@LaunchedEffect
 +        kotlinx.coroutines.delay(140L)
 +        requestedSecond = (sliderPos.toLong() / 1000L)
 +    }
 +
-+    LaunchedEffect(file.id, requestedSecond, durationLoaded) {
++    LaunchedEffect(file.id, requestedSecond, durationLoaded, retryTick) {
 +        if (!durationLoaded) return@LaunchedEffect
 +        loading = true
++        errorMessage = null
 +        val ms = (requestedSecond * 1000L).coerceIn(0L, safeMaxMs)
-+        val bytes = runCatching {
-+            thumbnailStore.extractVideoFrameBytes(file.id, ms, exact = file.hasLocalCopy)
++        val result = runCatching {
++            thumbnailStore.extractVideoFrameResult(
++                fileId = file.id,
++                positionMs = ms,
++                exact = file.hasLocalCopy,
++                userInitiated = true
++            )
 +        }.getOrNull()
++        val bytes = result?.bytes
 +        if (bytes != null) {
 +            frameBytes = bytes
++            errorMessage = null
 +            val temp = withContext(Dispatchers.IO) {
 +                runCatching {
 +                    previewFile?.delete()
@@ -2266,6 +2560,7 @@ index a8d802a..42b7b98 100644
 +            frameBytes = null
 +            previewFile?.delete()
 +            previewFile = null
++            errorMessage = result?.errorMessage ?: "Could not load frame at this timestamp. Tap Retry."
 +        }
 +        loading = false
 +    }
@@ -2292,11 +2587,20 @@ index a8d802a..42b7b98 100644
 +                            modifier = Modifier.fillMaxSize()
 +                        )
 +                    } else if (!loading) {
-+                        Text(
-+                            text = "Could not load frame at this timestamp",
-+                            style = MaterialTheme.typography.bodySmall,
-+                            color = MaterialTheme.colorScheme.onSurfaceVariant
-+                        )
++                        Column(
++                            horizontalAlignment = Alignment.CenterHorizontally,
++                            verticalArrangement = Arrangement.spacedBy(4.dp),
++                            modifier = Modifier.padding(12.dp)
++                        ) {
++                            Text(
++                                text = errorMessage ?: "Could not load frame at this timestamp",
++                                style = MaterialTheme.typography.bodySmall,
++                                color = MaterialTheme.colorScheme.onSurfaceVariant
++                            )
++                            TextButton(onClick = { retryTick++ }) {
++                                Text("Retry")
++                            }
++                        }
 +                    }
 +                    if (loading) {
 +                        CircularProgressIndicator()
@@ -4441,43 +4745,17 @@ index 0bda2c4..246483b 100644
 -    AppPermission.UNRESTRICTED_BATTERY -> Icons.Filled.BatteryStd
  }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt
-index fd44aab..c0cc96b 100644
+index fd44aab..679eb03 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AdvancedSection.kt
-@@ -88,32 +88,5 @@ internal fun AdvancedSection(
+@@ -88,6 +88,7 @@ internal fun AdvancedSection(
              )
          }
      }
--    SettingsGroup(stringResource(Res.string.settings_group_debugging)) {
--        add {
--            SettingsSwitchRow(
--                icon = Icons.Filled.BugReport,
--                title = stringResource(Res.string.settings_debug_logging),
--                checked = prefs.debugLogging,
--                onChange = { value -> viewModel.update { it.copy(debugLogging = value) } }
--            )
--        }
--        if (prefs.debugLogging) {
--            add {
--                SettingsClickRow(
--                    icon = if (reveals) Icons.Filled.FolderOpen else Icons.Filled.Share,
--                    title = stringResource(
--                        if (reveals) Res.string.settings_show_debug_log else Res.string.settings_share_debug_log
--                    ),
--                    subtitle = stringResource(
--                        if (reveals) {
--                            Res.string.settings_show_debug_log_subtitle
--                        } else {
--                            Res.string.settings_share_debug_log_subtitle
--                        }
--                    ),
--                    onClick = viewModel::shareDebugLog
--                )
--            }
--        }
--    }
 +
- }
+     SettingsGroup(stringResource(Res.string.settings_group_debugging)) {
+         add {
+             SettingsSwitchRow(
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AppearanceSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AppearanceSection.kt
 index 65aca39..e1d7b4e 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/AppearanceSection.kt
