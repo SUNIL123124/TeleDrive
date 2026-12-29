@@ -1211,7 +1211,7 @@ index f1acc86..6ef1ae6 100644
  kotlin = "2.4.21"
  ksp = "2.3.11"
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/telegram/TelegramException.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/telegram/TelegramException.kt
-index 7804077..c9497f0 100644
+index 7804077..cd4b88a 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/telegram/TelegramException.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/telegram/TelegramException.kt
 @@ -1,13 +1,17 @@
@@ -1241,7 +1241,7 @@ index 7804077..c9497f0 100644
      companion object {
 -        private val floodWaitRegex = Regex("retry after (\\d+)", RegexOption.IGNORE_CASE)
 +        private val floodWaitRegex = Regex(
-+            "(?:retry after|FLOOD_PREMIUM_WAIT_|FLOOD_WAIT_|SLOWMODE_WAIT_)\s*(\d+)",
++            """(?:retry after|FLOOD_PREMIUM_WAIT_|FLOOD_WAIT_|SLOWMODE_WAIT_)\s*(\d+)""",
 +            RegexOption.IGNORE_CASE
 +        )
  
