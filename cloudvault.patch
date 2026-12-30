@@ -1,33 +1,21 @@
 diff --git a/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..ecff5e4
+index 0000000..adff4b8
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,22 @@
-+## What's New in CloudVault v4.9.0
+@@ -0,0 +1,10 @@
++## What's New in CloudVault v5.0.0
 +
-+### Universal Video Fetcher (Dual-Engine)
-+- **Built-in `yt-dlp` Extractor (`arm64-v8a`)**: Automatically extracts playable video qualities, real video titles, and required HTTP headers from supported web pages in a single tap.
-+- **Upgraded Chrome-Mode Browser Sniffer**: Strips embedded WebView (`; wv`) user-agent tokens so modern JS video players load cleanly, captures webpage titles automatically, and eliminates false "image link not supported" errors on video webpages.
-+- **Real Video Title Auto-Detect**: Automatically fills the real webpage/video title instead of raw CDN numeric filenames.
++### 1DM / XPlayer-Style Ultra Video Sniffer
++- **Range-Header Video Detection**: Automatically captures any playing video stream carrying a `Range: bytes=` request header—even when the stream URL is completely disguised or has no `.mp4`/`.m3u8` extension.
++- **Live `Content-Type` & `#EXTM3U` Probing**: Background 64-byte header/prefix inspection detects obfuscated HLS playlists (`.txt`, tokenized URLs) and raw MP4 streams automatically with full SSRF host protection.
++- **Embedded `<iframe>` `yt-dlp` Extraction**: Automatically detects external player iframes inside webpages and runs them through the built-in `yt-dlp` engine to surface all available video qualities.
++- **`aria2c` Accelerator Bundled**: Added `youtubedl-android:aria2c` (`0.18.1`) alongside `yt-dlp` (`arm64-v8a`).
 +
-+### YouTube-Style Inline Preview + Direct Main CloudVault ExoPlayer
-+- **Wide Zero-Overlap Inline Player**: Redesigned URL dialog with a wide 16:9 preview card and sleek 3dp YouTube-style bottom scrub bar so transport buttons never overlap the seekbar.
-+- **Direct Main CloudVault Fullscreen Player**: Tapping Fullscreen launches the unified CloudVault ExoPlayer (`PlayerControls` + `PlayerSession`) with proper aspect-ratio scaling (`FIT`/`ZOOM`/`FILL`), landscape rotation toggle, screen lock, speed control, and MX-style rolling marquee title.
-+- **Live Captured Thumbnail Preview**: Tapping the Camera icon triggers a crisp haptic tick, subtle shutter flash, and displays a live preview card of the exact captured frame (with a Clear option) before uploading.
-+
-+### Flagship Navigation & Haptics
-+- **Real-Time `HorizontalPager` Finger-Tracking Swipe**: Smooth 1:1 interactive horizontal paging between Home, Videos, Photos, and Settings with natural spring-back when pulled partway and returned.
-+- **1:1 ColorOS Liquid Pill Live Sync**: Bottom navigation pill glides smoothly in real time with your finger as you swipe across screens.
-+- **Crisp Hardware Tick Haptics (`VIBRATE` + `EFFECT_TICK`)**: Distinct, refined tactile feedback when sliding the liquid pill or switching tabs.
-+
-+### Security & Stability
-+- Hardened WebView sniffer (geolocation disabled, file/content access disabled, strict HTTP/HTTPS + SSRF host checks).
-+- Improved filename sanitization against control characters and path traversal segments.
-+- Added R8/ProGuard keep rules and `extractNativeLibs` packaging for reliable `yt-dlp` runtime initialization.
-+- Added `secrets.KEYSTORE_BASE64` support in CI workflow for migrating the signing keystore out of the repository.
++### Refined Navigation Haptics
++- **Liquid Pill Drag-Only Tick**: Crisp hardware `EFFECT_TICK` vibration now triggers exclusively while sliding/dragging the bottom ColorOS Liquid Pill across tabs—removed from full-screen `HorizontalPager` swipes and standard tab taps for a cleaner flagship feel.
 diff --git a/android/build.gradle.kts b/android/build.gradle.kts
-index cc0ac61..ca0d4ca 100644
+index cc0ac61..6796066 100644
 --- a/android/build.gradle.kts
 +++ b/android/build.gradle.kts
 @@ -85,7 +85,7 @@ android {
@@ -39,11 +27,12 @@ index cc0ac61..ca0d4ca 100644
          }
      }
  }
-@@ -158,6 +158,7 @@ dependencies {
+@@ -158,6 +158,8 @@ dependencies {
      implementation(libs.coil.video)
      implementation(libs.coil.gif)
      implementation(libs.telephoto.zoomable.coil)
 +    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
++    implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
  
      implementation(libs.androidx.biometric)
      implementation(libs.androidx.documentfile)
@@ -1513,10 +1502,10 @@ index 0000000..e2be361
 +}
 diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..00d2d85
+index 0000000..8904273
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,447 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.annotation.SuppressLint
@@ -1534,19 +1523,39 @@ index 0000000..00d2d85
 +import androidx.compose.runtime.remember
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.viewinterop.AndroidView
++import java.net.HttpURLConnection
 +import java.net.InetAddress
++import java.net.URL
 +import java.util.Collections
++import java.util.concurrent.Executors
++import java.util.concurrent.atomic.AtomicInteger
 +import java.util.concurrent.atomic.AtomicReference
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.launch
 +
 +private val STREAM_EXT_REGEX = Regex("""\.(?:m3u8|mp4|mkv|webm|mov|mpd)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
-+private val NON_VIDEO_EXT_REGEX = Regex(
-+    """\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|json|xml|vtt|srt|ts|m4s|html|htm)(?:[?#]|$)""",
++private val STATIC_NON_VIDEO_EXT_REGEX = Regex(
++    """\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|json|xml|vtt|srt|ts|m4s|html|htm|php)(?:[?#]|$)""",
++    RegexOption.IGNORE_CASE
++)
++private val STRICT_IMAGE_OR_FONT_REGEX = Regex(
++    """\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|vtt|srt)(?:[?#]|$)""",
 +    RegexOption.IGNORE_CASE
 +)
 +private val VIDEO_PATH_HINT_REGEX = Regex(
 +    """(?:mime=video|videoplayback|master\.m3u8|index\.m3u8|playlist\.m3u8|/manifest|/hls/|/get_file/|/stream/|/video_url)""",
 +    RegexOption.IGNORE_CASE
 +)
++private val AD_OR_TRACKER_REGEX = Regex(
++    """(?:doubleclick|googlesyndication|google-analytics|googletagmanager|facebook\.net|adservice|popads|exoclick|juicyads|trafficjunky|recaptcha|cloudflareinsights)""",
++    RegexOption.IGNORE_CASE
++)
++
++private const val MAX_BG_PROBES_PER_PAGE = 35
++private const val MAX_IFRAME_YTDLP_PER_PAGE = 4
 +
 +private const val SNIFFER_JS_HOOK = """
 +(function() {
@@ -1590,6 +1599,13 @@ index 0000000..00d2d85
 +        if (el.src) report(el.src, lbl);
 +        var ds = el.getAttribute('data-src') || el.getAttribute('data-url') || '';
 +        if (ds) report(ds, lbl);
++      }
++      var iframes = document.querySelectorAll('iframe');
++      for (var k = 0; k < iframes.length; k++) {
++        var isrc = iframes[k].src || iframes[k].getAttribute('data-src') || '';
++        if (isrc && (isrc.indexOf('http://') === 0 || isrc.indexOf('https://') === 0)) {
++          try { CloudVaultSniffer.onIframeUrl(isrc, window.location.href, getPageTitle()); } catch(e) {}
++        }
 +      }
 +      var scripts = document.scripts || [];
 +      var rx = /https?:\/\/[^"'\s<>\\]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?/gi;
@@ -1638,18 +1654,44 @@ index 0000000..00d2d85
 +        addr.isMulticastAddress
 +}
 +
-+private fun looksLikeSniffableVideo(url: String): Boolean {
++private fun isPublicHostResolved(hostRaw: String?): Boolean {
++    val host = hostRaw?.trim()?.lowercase() ?: return false
++    if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
++    val addrs = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return false
++    return addrs.none { addr ->
++        addr.isAnyLocalAddress ||
++            addr.isLoopbackAddress ||
++            addr.isLinkLocalAddress ||
++            addr.isSiteLocalAddress ||
++            addr.isMulticastAddress ||
++            (addr.address.size == 4 &&
++                (addr.address[0].toInt() and 0xFF) == 100 &&
++                (addr.address[1].toInt() and 0xFF) in 64..127)
++    }
++}
++
++private fun isNoiseOrAdUrl(url: String): Boolean {
 +    val lower = url.lowercase()
-+    if (lower.contains("preview") ||
++    return lower.contains("preview") ||
 +        lower.contains("thumb") ||
 +        lower.contains("sprite") ||
-+        lower.contains("ads.") ||
-+        lower.contains("doubleclick") ||
-+        lower.contains("googlesyndication")
-+    ) return false
++        AD_OR_TRACKER_REGEX.containsMatchIn(lower)
++}
++
++private fun looksLikeSniffableVideo(url: String): Boolean {
++    val lower = url.lowercase()
++    if (isNoiseOrAdUrl(lower)) return false
 +    if (STREAM_EXT_REGEX.containsMatchIn(lower)) return true
-+    if (NON_VIDEO_EXT_REGEX.containsMatchIn(lower)) return false
++    if (STATIC_NON_VIDEO_EXT_REGEX.containsMatchIn(lower)) return false
 +    return VIDEO_PATH_HINT_REGEX.containsMatchIn(lower)
++}
++
++private fun isCandidateForHeaderProbe(url: String): Boolean {
++    val lower = url.lowercase()
++    if (isNoiseOrAdUrl(lower)) return false
++    if (STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(lower)) return false
++    if (lower.endsWith(".ts") || lower.endsWith(".m4s") || lower.endsWith(".html") || lower.endsWith(".htm")) return false
++    return true
 +}
 +
 +@SuppressLint("SetJavaScriptEnabled")
@@ -1661,11 +1703,19 @@ index 0000000..00d2d85
 +) {
 +    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 +    val seen = remember(pageUrl) { Collections.synchronizedSet(mutableSetOf<String>()) }
++    val probed = remember(pageUrl) { Collections.synchronizedSet(mutableSetOf<String>()) }
++    val seenIframes = remember(pageUrl) { Collections.synchronizedSet(mutableSetOf<String>()) }
++    val probeCounter = remember(pageUrl) { AtomicInteger(0) }
++    val iframeCounter = remember(pageUrl) { AtomicInteger(0) }
++    val probeExecutor = remember(pageUrl) { Executors.newFixedThreadPool(4) }
++    val snifferScope = remember(pageUrl) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 +    var webViewRef: WebView? = remember(pageUrl) { null }
 +    val latestPageTitle = remember(pageUrl) { AtomicReference<String?>(null) }
 +
 +    DisposableEffect(pageUrl) {
 +        onDispose {
++            runCatching { probeExecutor.shutdownNow() }
++            runCatching { snifferScope.cancel() }
 +            webViewRef?.stopLoading()
 +            webViewRef?.destroy()
 +            webViewRef = null
@@ -1692,29 +1742,37 @@ index 0000000..00d2d85
 +                cm.setAcceptCookie(true)
 +                cm.setAcceptThirdPartyCookies(this, true)
 +
-+                fun emitStream(
-+                    rawUrl: String,
-+                    referer: String?,
-+                    label: String?,
-+                    titleHint: String? = null,
-+                    extraHeaders: Map<String, String> = emptyMap()
-+                ) {
-+                    val clean = rawUrl.trim()
-+                    if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) return
-+                    val host = runCatching { android.net.Uri.parse(clean).host }.getOrNull()
-+                    if (isBlockedSnifferHost(host)) return
-+                    if (!looksLikeSniffableVideo(clean)) return
-+                    if (!seen.add(clean)) return
-+
++                fun buildHeaders(clean: String, referer: String?, extraHeaders: Map<String, String>): Map<String, String> {
 +                    val headers = linkedMapOf<String, String>()
 +                    if (chromeUa.isNotBlank()) headers["User-Agent"] = chromeUa
 +                    val ref = extraHeaders["Referer"] ?: extraHeaders["referer"] ?: referer ?: pageUrl
 +                    if (ref.isNotBlank()) headers["Referer"] = ref
 +                    val cookie = runCatching { cm.getCookie(clean) ?: cm.getCookie(ref) }.getOrNull()
 +                    if (!cookie.isNullOrBlank()) headers["Cookie"] = cookie
++                    return headers
++                }
 +
++                fun emitStream(
++                    rawUrl: String,
++                    referer: String?,
++                    label: String?,
++                    titleHint: String? = null,
++                    extraHeaders: Map<String, String> = emptyMap(),
++                    bypassUrlRegex: Boolean = false,
++                    forceIsHls: Boolean? = null
++                ) {
++                    val clean = rawUrl.trim()
++                    if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) return
++                    val host = runCatching { android.net.Uri.parse(clean).host }.getOrNull()
++                    if (isBlockedSnifferHost(host)) return
++                    if (!bypassUrlRegex && !looksLikeSniffableVideo(clean)) return
++                    if (bypassUrlRegex && isNoiseOrAdUrl(clean)) return
++                    if (!seen.add(clean)) return
++
++                    val headers = buildHeaders(clean, referer, extraHeaders)
 +                    val lower = clean.lowercase()
-+                    val isHls = lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("/manifest")
++                    val isHls = forceIsHls
++                        ?: (lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("/manifest"))
 +                    val resolvedTitle = titleHint?.trim()?.takeIf { it.isNotBlank() } ?: latestPageTitle.get()
 +                    mainHandler.post {
 +                        onStreamFound(
@@ -1730,12 +1788,99 @@ index 0000000..00d2d85
 +                    }
 +                }
 +
++                fun probeObfuscatedStream(targetUrl: String, reqHeaders: Map<String, String>) {
++                    if (seen.contains(targetUrl)) return
++                    if (!probed.add(targetUrl)) return
++                    if (probeCounter.incrementAndGet() > MAX_BG_PROBES_PER_PAGE) return
++
++                    val headers = buildHeaders(targetUrl, reqHeaders["Referer"] ?: pageUrl, reqHeaders)
++                    runCatching {
++                        probeExecutor.execute {
++                            val parsed = runCatching { URL(targetUrl) }.getOrNull() ?: return@execute
++                            if (!isPublicHostResolved(parsed.host)) return@execute
++                            var conn: HttpURLConnection? = null
++                            try {
++                                conn = (parsed.openConnection() as HttpURLConnection).apply {
++                                    requestMethod = "GET"
++                                    instanceFollowRedirects = true
++                                    connectTimeout = 4_000
++                                    readTimeout = 4_000
++                                    setRequestProperty("Range", "bytes=0-63")
++                                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
++                                }
++                                val code = conn.responseCode
++                                if (code !in 200..299) return@execute
++                                val ctype = conn.getHeaderField("Content-Type")?.lowercase() ?: ""
++                                val contentRange = conn.getHeaderField("Content-Range") ?: ""
++                                val totalFromRange = contentRange.substringAfter('/', "").toLongOrNull() ?: 0L
++                                val contentLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: 0L
++                                val totalSize = maxOf(totalFromRange, contentLen)
++
++                                val buf = ByteArray(64)
++                                val n = runCatching { conn.inputStream.use { it.read(buf) } }.getOrDefault(0)
++                                val headText = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart() else ""
++
++                                val isHlsHit = ctype.contains("mpegurl") ||
++                                    ctype.contains("dash+xml") ||
++                                    headText.startsWith("#EXTM3U")
++                                val isVideoHit = ctype.startsWith("video/") ||
++                                    (ctype.contains("octet-stream") && totalSize >= 1_000_000L)
++
++                                if (isHlsHit || isVideoHit) {
++                                    emitStream(
++                                        rawUrl = targetUrl,
++                                        referer = headers["Referer"],
++                                        label = if (isHlsHit) "HLS Stream" else "Video Stream",
++                                        titleHint = latestPageTitle.get(),
++                                        extraHeaders = headers,
++                                        bypassUrlRegex = true,
++                                        forceIsHls = isHlsHit
++                                    )
++                                }
++                            } catch (_: Throwable) {
++                                // Ignore probe network errors
++                            } finally {
++                                runCatching { conn?.disconnect() }
++                            }
++                        }
++                    }
++                }
++
 +                addJavascriptInterface(
 +                    object {
 +                        @JavascriptInterface
 +                        fun onVideoUrl(videoUrl: String, label: String, currentPage: String, pageTitle: String) {
 +                            if (pageTitle.isNotBlank()) latestPageTitle.set(pageTitle.trim())
 +                            emitStream(videoUrl, currentPage, label, pageTitle)
++                        }
++
++                        @JavascriptInterface
++                        fun onIframeUrl(iframeUrl: String, currentPage: String, pageTitle: String) {
++                            if (pageTitle.isNotBlank()) latestPageTitle.set(pageTitle.trim())
++                            val cleanIframe = iframeUrl.trim()
++                            if (isNoiseOrAdUrl(cleanIframe)) return
++                            val host = runCatching { android.net.Uri.parse(cleanIframe).host }.getOrNull()
++                            if (isBlockedSnifferHost(host)) return
++                            if (!seenIframes.add(cleanIframe)) return
++                            if (iframeCounter.incrementAndGet() > MAX_IFRAME_YTDLP_PER_PAGE) return
++
++                            // Feed embedded iframe player URL directly to built-in yt-dlp
++                            snifferScope.launch {
++                                val extracted = runCatching {
++                                    AndroidYtDlpExtractor.extract(ctx.applicationContext, cleanIframe)
++                                }.getOrNull() ?: return@launch
++                                extracted.qualities.forEach { q ->
++                                    emitStream(
++                                        rawUrl = q.url,
++                                        referer = q.headers["Referer"] ?: cleanIframe,
++                                        label = q.label,
++                                        titleHint = latestPageTitle.get() ?: extracted.title,
++                                        extraHeaders = q.headers,
++                                        bypassUrlRegex = true,
++                                        forceIsHls = q.isHls
++                                    )
++                                }
++                            }
 +                        }
 +                    },
 +                    "CloudVaultSniffer"
@@ -1781,8 +1926,23 @@ index 0000000..00d2d85
 +                        val full = reqUrl.toString()
 +                        val reqHeaders = request.requestHeaders ?: emptyMap()
 +                        val accept = reqHeaders["Accept"]?.lowercase() ?: reqHeaders["accept"]?.lowercase() ?: ""
++                        val hasRangeHeader = reqHeaders.keys.any { it.equals("Range", ignoreCase = true) }
++
 +                        if (looksLikeSniffableVideo(full) || accept.contains("video/")) {
 +                            emitStream(full, reqHeaders["Referer"] ?: pageUrl, null, latestPageTitle.get(), reqHeaders)
++                        } else if (hasRangeHeader && !STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(full)) {
++                            // Any non-static media request carrying Range: bytes= is a live playing video stream!
++                            emitStream(
++                                rawUrl = full,
++                                referer = reqHeaders["Referer"] ?: pageUrl,
++                                label = "Video Stream",
++                                titleHint = latestPageTitle.get(),
++                                extraHeaders = reqHeaders,
++                                bypassUrlRegex = true
++                            )
++                        } else if (isCandidateForHeaderProbe(full)) {
++                            // Background 64-byte Content-Type + #EXTM3U peek for disguised/tokenized HLS & MP4 links
++                            probeObfuscatedStream(full, reqHeaders)
 +                        }
 +                        return null
 +                    }
@@ -1795,14 +1955,15 @@ index 0000000..00d2d85
 +}
 diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
 new file mode 100644
-index 0000000..c3a892a
+index 0000000..138b41b
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,163 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.Context
 +import com.drdisagree.teledrive.presentation.home.RemoteQualityOption
++import com.yausername.aria2c.Aria2c
 +import com.yausername.youtubedl_android.YoutubeDL
 +import com.yausername.youtubedl_android.YoutubeDLRequest
 +import java.util.concurrent.atomic.AtomicBoolean
@@ -1827,6 +1988,7 @@ index 0000000..c3a892a
 +            if (initialized.get()) return true
 +            return runCatching {
 +                YoutubeDL.getInstance().init(context.applicationContext)
++                runCatching { Aria2c.getInstance().init(context.applicationContext) }
 +                initialized.set(true)
 +                true
 +            }.getOrDefault(false)
@@ -3055,17 +3217,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..96973e5 100644
+index f1acc86..73bf5c9 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "4.9.0"
++appVersion = "5.0.0"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "22"
++appVersionCode = "23"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -8706,7 +8868,7 @@ index 6c857ca..992fc12 100644
                  .distinctUntilChanged()
                  .flatMapLatest { (latest, incoming) ->
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
-index 7c3c6e2..89a6dd0 100644
+index 7c3c6e2..85b6dfa 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 @@ -2,8 +2,11 @@ package com.drdisagree.teledrive.presentation.scaffold
@@ -8929,7 +9091,7 @@ index 7c3c6e2..89a6dd0 100644
                              }
                          )
                  )
-@@ -91,14 +220,21 @@ internal fun FloatingNavigationBar(
+@@ -91,14 +220,20 @@ internal fun FloatingNavigationBar(
                      NavigationPillItem(
                          destination = destination,
                          selected = index == selectedIndex,
@@ -8939,7 +9101,6 @@ index 7c3c6e2..89a6dd0 100644
 -                                coordinates.positionInParent().x.toDp()
 +                        onClick = {
 +                            if (index != selectedIndex) {
-+                                hapticTick()
 +                                onNavigate(destination)
 +                            }
 +                        },
@@ -8958,7 +9119,7 @@ index 7c3c6e2..89a6dd0 100644
                      )
                  }
              }
-@@ -106,6 +242,6 @@ internal fun FloatingNavigationBar(
+@@ -106,6 +241,6 @@ internal fun FloatingNavigationBar(
      }
  }
  
@@ -8968,21 +9129,20 @@ index 7c3c6e2..89a6dd0 100644
 +private val PILL_HEIGHT = 54.dp
  private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
-index 85ed611..d79951f 100644
+index 85ed611..e7f08c0 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
-@@ -12,6 +12,10 @@ import androidx.compose.animation.slideInHorizontally
+@@ -12,6 +12,9 @@ import androidx.compose.animation.slideInHorizontally
  import androidx.compose.animation.slideInVertically
  import androidx.compose.animation.slideOutHorizontally
  import androidx.compose.animation.slideOutVertically
 +import androidx.compose.foundation.pager.rememberPagerState
 +import androidx.compose.runtime.rememberCoroutineScope
-+import com.drdisagree.teledrive.presentation.platform.LocalHapticTick
 +import kotlinx.coroutines.launch
  import androidx.compose.foundation.background
  import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.Row
-@@ -192,6 +196,19 @@ internal fun MainScaffold(
+@@ -192,6 +195,11 @@ internal fun MainScaffold(
          ) {
              val navBackdrop = if (LocalLiquidGlass.current) rememberGlassBackdrop() else null
              val filesFab = remember { FilesFabState() }
@@ -8991,18 +9151,10 @@ index 85ed611..d79951f 100644
 +                pageCount = { TopLevelDestination.entries.size }
 +            )
 +            val pagerScope = rememberCoroutineScope()
-+            val hapticTick = LocalHapticTick.current
-+            var lastSettledPage by remember { mutableIntStateOf(0) }
-+            LaunchedEffect(pagerState.settledPage) {
-+                if (pagerState.settledPage != lastSettledPage) {
-+                    lastSettledPage = pagerState.settledPage
-+                    hapticTick()
-+                }
-+            }
              CompositionLocalProvider(
                  LocalBottomBarHeight provides if (showRail) 0.dp else BottomBarHeight,
                  LocalFilesFab provides filesFab
-@@ -213,18 +230,23 @@ internal fun MainScaffold(
+@@ -213,18 +221,23 @@ internal fun MainScaffold(
                              }
                          )
                          .glassSource(navBackdrop),
@@ -9033,7 +9185,7 @@ index 85ed611..d79951f 100644
                  androidx.compose.animation.AnimatedVisibility(
                      visible = isTopLevel,
                      enter = slideInVertically(barSlideSpec()) { height -> height } +
-@@ -236,13 +258,24 @@ internal fun MainScaffold(
+@@ -236,13 +249,24 @@ internal fun MainScaffold(
                      FloatingNavigationBar(
                          backdrop = navBackdrop,
                          selectedIndex = selectedNavIndex,
