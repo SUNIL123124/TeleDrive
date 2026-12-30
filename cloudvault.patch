@@ -1,30 +1,75 @@
-diff --git a/RELEASE_NOTES.md b/RELEASE_NOTES.md
+diff --git a/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..32ca40f
+index 0000000..ecff5e4
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,16 @@
-+## What's New in CloudVault v4.8.0
+@@ -0,0 +1,22 @@
++## What's New in CloudVault v4.9.0
 +
-+### Video Player & URL Preview
-+- **MX Player-Style Borderless Rolling Title**: Removed the solid white top bar and pill border on video playback; long movie titles now smoothly roll across the top in crisp white text with a subtle drop shadow.
-+- **Clean Scrub Mode**: Dragging the seek bar automatically hides the top title, center play/pause controls, and action buttons so you get a 100% unobstructed fullscreen frame with live keyframe preview and a floating time pill.
-+- **Unified Smart Player for URL Previews**: Videos fetched from URLs now play in the same Smart Player with borderless rolling title, Clean Scrub Mode, fullscreen expansion, and a **Camera button** to capture the exact current frame as the upload thumbnail.
++### Universal Video Fetcher (Dual-Engine)
++- **Built-in `yt-dlp` Extractor (`arm64-v8a`)**: Automatically extracts playable video qualities, real video titles, and required HTTP headers from supported web pages in a single tap.
++- **Upgraded Chrome-Mode Browser Sniffer**: Strips embedded WebView (`; wv`) user-agent tokens so modern JS video players load cleanly, captures webpage titles automatically, and eliminates false "image link not supported" errors on video webpages.
++- **Real Video Title Auto-Detect**: Automatically fills the real webpage/video title instead of raw CDN numeric filenames.
 +
-+### Thumbnails & Videos Tab
-+- **Instant Thumbnail Refresh**: Fixed Coil thumbnail caching using `ThumbnailVersionBus` so changing a video thumbnail updates immediately across Videos, Home, and all tabs — plus real pull-to-refresh reloading.
-+- **No-Jump Thumbnail Frame Picker**: Fixed the 2–4s frame jump on finger release and added precision `-1s`, `-0.2s`, `+0.2s`, and `+1s` nudge buttons.
-+- **Cloud-Only Live Thumbnail Picker**: Videos stored only in Telegram Cloud (deleted locally) now open the same live ExoPlayer streaming frame picker instead of the slow static downloader.
-+- **Photos-Matching Videos Selection Menu**: Long-press selection in the Videos tab now uses the exact same `⋮` menu as Photos (`Rename`, `Move to`, `Storage >`, `Organize >`, `Info`, `Move to trash`).
++### YouTube-Style Inline Preview + Direct Main CloudVault ExoPlayer
++- **Wide Zero-Overlap Inline Player**: Redesigned URL dialog with a wide 16:9 preview card and sleek 3dp YouTube-style bottom scrub bar so transport buttons never overlap the seekbar.
++- **Direct Main CloudVault Fullscreen Player**: Tapping Fullscreen launches the unified CloudVault ExoPlayer (`PlayerControls` + `PlayerSession`) with proper aspect-ratio scaling (`FIT`/`ZOOM`/`FILL`), landscape rotation toggle, screen lock, speed control, and MX-style rolling marquee title.
++- **Live Captured Thumbnail Preview**: Tapping the Camera icon triggers a crisp haptic tick, subtle shutter flash, and displays a live preview card of the exact captured frame (with a Clear option) before uploading.
 +
-+### Navigation & URL Sniffer
-+- **ColorOS / OriginOS-Inspired Liquid Pill Drag + Full-Screen Tab Swipe**: Hold and slide across the bottom navigation bar to glide the liquid pill with spring physics and haptic feedback (`Home ↔ Videos ↔ Photos ↔ Settings`), or swipe horizontally anywhere on top-level tabs.
-+- **Upgraded Smart URL Video Sniffer**: Deep JavaScript hook (`fetch`, `XHR`, `<video>`, `<source>`) + network sniffer with automatic `Cookie`, `Referer`, and `User-Agent` forwarding and a floating `Show Qualities` button inside the in-app browser.
++### Flagship Navigation & Haptics
++- **Real-Time `HorizontalPager` Finger-Tracking Swipe**: Smooth 1:1 interactive horizontal paging between Home, Videos, Photos, and Settings with natural spring-back when pulled partway and returned.
++- **1:1 ColorOS Liquid Pill Live Sync**: Bottom navigation pill glides smoothly in real time with your finger as you swipe across screens.
++- **Crisp Hardware Tick Haptics (`VIBRATE` + `EFFECT_TICK`)**: Distinct, refined tactile feedback when sliding the liquid pill or switching tabs.
++
++### Security & Stability
++- Hardened WebView sniffer (geolocation disabled, file/content access disabled, strict HTTP/HTTPS + SSRF host checks).
++- Improved filename sanitization against control characters and path traversal segments.
++- Added R8/ProGuard keep rules and `extractNativeLibs` packaging for reliable `yt-dlp` runtime initialization.
++- Added `secrets.KEYSTORE_BASE64` support in CI workflow for migrating the signing keystore out of the repository.
+diff --git a/android/build.gradle.kts b/android/build.gradle.kts
+index cc0ac61..ca0d4ca 100644
+--- a/android/build.gradle.kts
++++ b/android/build.gradle.kts
+@@ -85,7 +85,7 @@ android {
+     }
+     packaging {
+         jniLibs {
+-            useLegacyPackaging = false
++            useLegacyPackaging = true
+         }
+     }
+ }
+@@ -158,6 +158,7 @@ dependencies {
+     implementation(libs.coil.video)
+     implementation(libs.coil.gif)
+     implementation(libs.telephoto.zoomable.coil)
++    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+ 
+     implementation(libs.androidx.biometric)
+     implementation(libs.androidx.documentfile)
+diff --git a/android/proguard-rules.pro b/android/proguard-rules.pro
+index 0f21f30..7e4e2aa 100644
+--- a/android/proguard-rules.pro
++++ b/android/proguard-rules.pro
+@@ -23,3 +23,9 @@
+ -keepclasseswithmembers class com.drdisagree.teledrive.data.remote.telegram.** {
+     kotlinx.serialization.KSerializer serializer(...);
+ }
++
++# youtubedl-android (yt-dlp) and Jackson JSON deserialization
++-keep class com.yausername.** { *; }
++-keep class com.fasterxml.jackson.** { *; }
++-dontwarn com.fasterxml.jackson.**
++-dontwarn org.apache.commons.**
 diff --git a/android/src/main/AndroidManifest.xml b/android/src/main/AndroidManifest.xml
-index a78c520..8f92e9c 100644
+index a78c520..f529f62 100644
 --- a/android/src/main/AndroidManifest.xml
 +++ b/android/src/main/AndroidManifest.xml
-@@ -9,7 +9,6 @@
+@@ -6,10 +6,10 @@
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.VIBRATE" />
      <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -32,8 +77,16 @@ index a78c520..8f92e9c 100644
      <uses-permission android:name="android.permission.USE_BIOMETRIC" />
      <uses-permission
          android:name="android.permission.READ_EXTERNAL_STORAGE"
+@@ -40,6 +40,7 @@
+     <application
+         android:name=".TeleDriveApplication"
+         android:allowBackup="false"
++        android:extractNativeLibs="true"
+         android:banner="@drawable/tv_banner"
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:enableOnBackInvokedCallback="true"
 diff --git a/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt b/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
-index b634380..615d225 100644
+index b634380..bd1d837 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
 @@ -7,6 +7,7 @@ import coil3.SingletonImageLoader
@@ -44,7 +97,15 @@ index b634380..615d225 100644
  import com.drdisagree.teledrive.core.proxy.ProxyFailover
  import com.drdisagree.teledrive.core.telegram.ForegroundReconnector
  import com.drdisagree.teledrive.core.telegram.TelegramClient
-@@ -55,6 +56,8 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
+@@ -14,6 +15,7 @@ import com.drdisagree.teledrive.core.publish.PublishScheduler
+ import com.drdisagree.teledrive.core.transfer.MaintenanceScheduler
+ import com.drdisagree.teledrive.core.transfer.MediaStoreWatcher
+ import com.drdisagree.teledrive.di.appModules
++import com.drdisagree.teledrive.presentation.platform.AndroidYtDlpExtractor
+ import com.drdisagree.teledrive.data.repository.FolderOwnershipRepair
+ import com.drdisagree.teledrive.domain.repository.FileRepository
+ import com.drdisagree.teledrive.domain.repository.SettingsRepository
+@@ -55,6 +57,8 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
  
      private val debugLogController: DebugLogController by inject()
  
@@ -53,7 +114,7 @@ index b634380..615d225 100644
      private val telegramClient: TelegramClient by inject()
  
      private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-@@ -78,6 +81,15 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
+@@ -78,6 +82,18 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
              reconnect = telegramClient::reconnect
          ).register(this)
          debugLogController.start(applicationScope, alwaysVerbose = BuildConfig.DEBUG)
@@ -65,6 +126,9 @@ index b634380..615d225 100644
 +                }
 +            }
 +            previousHandler?.uncaughtException(thread, throwable)
++        }
++        applicationScope.launch(Dispatchers.IO) {
++            AndroidYtDlpExtractor.ensureInitialized(this@TeleDriveApplication)
 +        }
          applicationScope.launch {
              transferRepository.recoverOrphanedTransfers()
@@ -316,7 +380,42 @@ index a408c0f..79ebaf3 100644
                      }
              }
          }
-diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
+diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
+new file mode 100644
+index 0000000..676d88d
+--- /dev/null
++++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
+@@ -0,0 +1,29 @@
++package com.drdisagree.teledrive.presentation.platform
++
++import android.content.Context
++import android.os.Build
++import android.os.VibrationEffect
++import android.os.Vibrator
++import android.os.VibratorManager
++
++/**
++ * Triggers a crisp, short ColorOS-style tactile tick via the hardware vibrator
++ * so users always feel subtle feedback when sliding the liquid pill or changing tabs.
++ */
++fun performCrispHapticTick(context: Context) {
++    runCatching {
++        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
++            manager?.defaultVibrator
++        } else {
++            @Suppress("DEPRECATION")
++            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
++        }
++        if (vibrator == null || !vibrator.hasVibrator()) return
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++            vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
++        } else {
++            vibrator.vibrate(VibrationEffect.createOneShot(14L, 110))
++        }
++    }
++}
+diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
 new file mode 100644
 index 0000000..8a53679
 --- /dev/null
@@ -561,7 +660,7 @@ index 0000000..8a53679
 +    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..5afb9f0 100644
+index 3c038e8..0a5b16f 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 @@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
@@ -612,33 +711,45 @@ index 3c038e8..5afb9f0 100644
          }
      }
  
-@@ -237,6 +244,9 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -237,6 +244,11 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          LocalPlatformScreens provides AndroidPlatformScreens,
          LocalPlatformCapabilities provides capabilities,
          LocalLauncherIconOptions provides AndroidLauncherIconOptions.takeUnless { capabilities.usesRemoteControl },
 +        LocalRemoteVideoPreview provides { url, title, headers, mod, onThumb -> AndroidRemoteVideoPreview(url, title, headers, mod, onThumb) },
++        LocalHapticTick provides { performCrispHapticTick(context) },
++        LocalRemoteVideoExtractor provides { targetUrl -> AndroidYtDlpExtractor.extract(context, targetUrl) },
 +        LocalRemoteVideoSniffer provides { pageUrl, mod, onFound -> AndroidRemoteVideoSniffer(pageUrl, mod, onFound) },
 +        LocalLocalVideoThumbPicker provides { filePath, mod, onReady -> AndroidLocalVideoThumbPicker(filePath, mod, onReady) },
          LocalGlassDialogBackdropSlot provides dialogBackdrop
      ) {
          content()
-diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
+diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
 new file mode 100644
-index 0000000..def624b
+index 0000000..e2be361
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,782 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
++import android.content.pm.ActivityInfo
 +import android.graphics.Bitmap
 +import android.net.Uri
++import android.view.Gravity
 +import android.view.TextureView
 +import android.view.ViewGroup
 +import android.widget.FrameLayout
++import android.widget.Toast
++import androidx.activity.compose.LocalActivity
 +import androidx.annotation.OptIn
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.foundation.Canvas
 +import androidx.compose.foundation.background
 +import androidx.compose.foundation.basicMarquee
 +import androidx.compose.foundation.clickable
++import androidx.compose.foundation.gestures.detectHorizontalDragGestures
++import androidx.compose.foundation.gestures.detectTapGestures
 +import androidx.compose.foundation.interaction.MutableInteractionSource
 +import androidx.compose.foundation.layout.Arrangement
 +import androidx.compose.foundation.layout.Box
@@ -647,50 +758,56 @@ index 0000000..def624b
 +import androidx.compose.foundation.layout.Spacer
 +import androidx.compose.foundation.layout.fillMaxSize
 +import androidx.compose.foundation.layout.fillMaxWidth
-+import androidx.compose.foundation.layout.offset
++import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.statusBarsPadding
 +import androidx.compose.foundation.shape.CircleShape
 +import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.filled.ArrowBack
 +import androidx.compose.material.icons.filled.Forward10
 +import androidx.compose.material.icons.filled.Fullscreen
-+import androidx.compose.material.icons.filled.FullscreenExit
++import androidx.compose.material.icons.filled.LockOpen
 +import androidx.compose.material.icons.filled.Pause
 +import androidx.compose.material.icons.filled.PhotoCamera
 +import androidx.compose.material.icons.filled.PlayArrow
 +import androidx.compose.material.icons.filled.Replay10
-+import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material.icons.filled.ScreenRotation
 +import androidx.compose.material3.Icon
 +import androidx.compose.material3.IconButton
 +import androidx.compose.material3.MaterialTheme
-+import androidx.compose.material3.Slider
 +import androidx.compose.material3.Text
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.DisposableEffect
 +import androidx.compose.runtime.LaunchedEffect
 +import androidx.compose.runtime.getValue
-+import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableFloatStateOf
 +import androidx.compose.runtime.mutableLongStateOf
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.CornerRadius
 +import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
 +import androidx.compose.ui.graphics.Brush
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.Shadow
-+import androidx.compose.ui.layout.onSizeChanged
++import androidx.compose.ui.input.pointer.pointerInput
 +import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalView
 +import androidx.compose.ui.text.font.FontWeight
-+import androidx.compose.ui.unit.IntOffset
 +import androidx.compose.ui.unit.dp
 +import androidx.compose.ui.viewinterop.AndroidView
 +import androidx.compose.ui.window.Dialog
 +import androidx.compose.ui.window.DialogProperties
++import androidx.core.view.WindowInsetsCompat
++import androidx.core.view.WindowInsetsControllerCompat
 +import androidx.media3.common.MediaItem
 +import androidx.media3.common.MimeTypes
 +import androidx.media3.common.Player
++import androidx.media3.common.VideoSize
 +import androidx.media3.common.util.UnstableApi
 +import androidx.media3.datasource.DataSource
 +import androidx.media3.datasource.DataSpec
@@ -699,11 +816,14 @@ index 0000000..def624b
 +import androidx.media3.exoplayer.ExoPlayer
 +import androidx.media3.exoplayer.SeekParameters
 +import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
++import androidx.media3.ui.AspectRatioFrameLayout
 +import com.drdisagree.teledrive.presentation.common.Formatters
++import com.drdisagree.teledrive.presentation.preview.PlayerControls
++import com.drdisagree.teledrive.presentation.preview.PlayerResizeMode
++import com.drdisagree.teledrive.presentation.preview.PlayerSession
 +import java.io.ByteArrayOutputStream
 +import java.io.IOException
 +import java.net.InetAddress
-+import kotlin.math.roundToInt
 +import kotlinx.coroutines.delay
 +
 +@OptIn(UnstableApi::class)
@@ -808,30 +928,17 @@ index 0000000..def624b
 +    }
 +
 +    if (isFullscreen) {
-+        Dialog(
-+            onDismissRequest = { isFullscreen = false },
-+            properties = DialogProperties(
-+                usePlatformDefaultWidth = false,
-+                decorFitsSystemWindows = false
-+            )
-+        ) {
-+            SmartRemoteVideoSurface(
-+                player = player,
-+                title = title,
-+                isFullscreen = true,
-+                onToggleFullscreen = { isFullscreen = false },
-+                onCaptureThumbnail = onCaptureThumbnail,
-+                modifier = Modifier
-+                    .fillMaxSize()
-+                    .background(Color.Black)
-+            )
-+        }
-+    } else {
-+        SmartRemoteVideoSurface(
++        FullscreenMainExoPlayerDialog(
 +            player = player,
 +            title = title,
-+            isFullscreen = false,
-+            onToggleFullscreen = { isFullscreen = true },
++            onDismiss = { isFullscreen = false },
++            onCaptureThumbnail = onCaptureThumbnail
++        )
++    } else {
++        YouTubeStyleInlinePreview(
++            player = player,
++            title = title,
++            onEnterFullscreen = { isFullscreen = true },
 +            onCaptureThumbnail = onCaptureThumbnail,
 +            modifier = modifier.background(Color.Black)
 +        )
@@ -839,265 +946,577 @@ index 0000000..def624b
 +}
 +
 +@OptIn(UnstableApi::class)
-+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 +@Composable
-+private fun SmartRemoteVideoSurface(
++private fun AspectCorrectVideoTexture(
 +    player: ExoPlayer,
-+    title: String,
-+    isFullscreen: Boolean,
-+    onToggleFullscreen: () -> Unit,
-+    onCaptureThumbnail: ((ByteArray) -> Unit)?,
++    resizeMode: PlayerResizeMode,
++    onTextureReady: (TextureView) -> Unit,
 +    modifier: Modifier = Modifier
 +) {
-+    var controlsVisible by remember { mutableStateOf(true) }
-+    var playing by remember { mutableStateOf(player.isPlaying) }
-+    var position by remember { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
-+    var duration by remember { mutableLongStateOf(player.duration.coerceAtLeast(0L)) }
-+    var scrubTarget by remember { mutableStateOf<Float?>(null) }
-+    var lastLiveSeekAt by remember { mutableLongStateOf(0L) }
-+    var sliderWidthPx by remember { mutableIntStateOf(1) }
-+    var textureRef by remember { mutableStateOf<TextureView?>(null) }
++    var videoAspectRatio by remember(player) { mutableFloatStateOf(16f / 9f) }
 +
 +    DisposableEffect(player) {
 +        val listener = object : Player.Listener {
-+            override fun onIsPlayingChanged(isPlayingNow: Boolean) {
-+                playing = isPlayingNow
-+            }
-+            override fun onPlaybackStateChanged(playbackState: Int) {
-+                duration = player.duration.coerceAtLeast(0L)
++            override fun onVideoSizeChanged(videoSize: VideoSize) {
++                if (videoSize.width > 0 && videoSize.height > 0) {
++                    videoAspectRatio =
++                        (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
++                            videoSize.height.toFloat()
++                }
 +            }
 +        }
 +        player.addListener(listener)
++        val initial = player.videoSize
++        if (initial.width > 0 && initial.height > 0) {
++            videoAspectRatio =
++                (initial.width.toFloat() * initial.pixelWidthHeightRatio) /
++                    initial.height.toFloat()
++        }
 +        onDispose { player.removeListener(listener) }
 +    }
 +
-+    LaunchedEffect(player) {
-+        while (true) {
-+            if (scrubTarget == null) {
-+                position = player.currentPosition.coerceAtLeast(0L)
-+            }
-+            duration = player.duration.coerceAtLeast(0L)
-+            delay(250L)
-+        }
-+    }
-+
-+    fun captureCurrentFrame() {
-+        val tv = textureRef ?: return
-+        val bmp = runCatching { tv.bitmap }.getOrNull() ?: return
-+        val scaled = if (bmp.width > 960) {
-+            val h = ((bmp.height.toLong() * 960L) / bmp.width).toInt().coerceAtLeast(1)
-+            Bitmap.createScaledBitmap(bmp, 960, h, true)
-+        } else {
-+            bmp
-+        }
-+        val out = ByteArrayOutputStream()
-+        scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
-+        if (scaled !== bmp) scaled.recycle()
-+        bmp.recycle()
-+        onCaptureThumbnail?.invoke(out.toByteArray())
-+    }
-+
-+    val isScrubbing = scrubTarget != null
-+    val safeDuration = duration.coerceAtLeast(1L).toFloat()
-+
-+    Box(
-+        modifier = modifier.clickable(
-+            interactionSource = remember { MutableInteractionSource() },
-+            indication = null
-+        ) {
-+            controlsVisible = !controlsVisible
-+        }
-+    ) {
-+        AndroidView(
-+            modifier = Modifier.fillMaxSize(),
-+            factory = { ctx ->
-+                val container = FrameLayout(ctx)
++    AndroidView(
++        modifier = modifier,
++        factory = { ctx ->
++            AspectRatioFrameLayout(ctx).apply {
++                layoutParams = FrameLayout.LayoutParams(
++                    ViewGroup.LayoutParams.MATCH_PARENT,
++                    ViewGroup.LayoutParams.MATCH_PARENT,
++                    Gravity.CENTER
++                )
++                setAspectRatio(videoAspectRatio)
++                this.resizeMode = resizeMode.toMedia3Mode()
 +                val tv = TextureView(ctx).apply {
 +                    layoutParams = FrameLayout.LayoutParams(
 +                        ViewGroup.LayoutParams.MATCH_PARENT,
 +                        ViewGroup.LayoutParams.MATCH_PARENT
 +                    )
 +                }
-+                container.addView(tv)
-+                textureRef = tv
++                addView(tv)
 +                player.setVideoTextureView(tv)
-+                container
-+            },
-+            update = { _ ->
-+                textureRef?.let { player.setVideoTextureView(it) }
++                onTextureReady(tv)
 +            }
++        },
++        update = { frame ->
++            frame.setAspectRatio(videoAspectRatio)
++            frame.resizeMode = resizeMode.toMedia3Mode()
++            val tv = frame.getChildAt(0) as? TextureView
++            if (tv != null) {
++                player.setVideoTextureView(tv)
++                onTextureReady(tv)
++            }
++        }
++    )
++}
++
++@OptIn(UnstableApi::class)
++private fun PlayerResizeMode.toMedia3Mode(): Int = when (this) {
++    PlayerResizeMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
++    PlayerResizeMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
++    PlayerResizeMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
++}
++
++private fun captureTextureFrame(
++    textureView: TextureView?,
++    onCaptured: (ByteArray) -> Unit
++): Boolean {
++    val tv = textureView ?: return false
++    val bmp = tv.bitmap ?: return false
++    val maxW = 960
++    val scaled = if (bmp.width > maxW && bmp.height > 0) {
++        val h = (bmp.height * maxW) / bmp.width
++        Bitmap.createScaledBitmap(bmp, maxW, h, true).also {
++            if (it != bmp) bmp.recycle()
++        }
++    } else bmp
++    val bytes = ByteArrayOutputStream().use { out ->
++        scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
++        out.toByteArray()
++    }
++    scaled.recycle()
++    if (bytes.isEmpty()) return false
++    onCaptured(bytes)
++    return true
++}
++
++/**
++ * Clean YouTube-embedded-style inline preview with a sleek 3dp bottom scrub bar
++ * so controls never collide or overlap with the center transport buttons.
++ */
++@OptIn(UnstableApi::class)
++@Composable
++private fun YouTubeStyleInlinePreview(
++    player: ExoPlayer,
++    title: String,
++    onEnterFullscreen: () -> Unit,
++    onCaptureThumbnail: ((ByteArray) -> Unit)?,
++    modifier: Modifier = Modifier
++) {
++    val context = LocalContext.current
++    val hapticTick = LocalHapticTick.current
++    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
++    var isPlaying by remember { mutableStateOf(player.isPlaying) }
++    var durationMs by remember { mutableLongStateOf(0L) }
++    var positionMs by remember { mutableLongStateOf(0L) }
++    var controlsVisible by remember { mutableStateOf(true) }
++    var isScrubbing by remember { mutableStateOf(false) }
++    var scrubPositionMs by remember { mutableLongStateOf(0L) }
++    var flashVisible by remember { mutableStateOf(false) }
++
++    LaunchedEffect(flashVisible) {
++        if (flashVisible) {
++            delay(140L)
++            flashVisible = false
++        }
++    }
++
++    LaunchedEffect(player) {
++        while (true) {
++            isPlaying = player.isPlaying
++            val d = player.duration.takeIf { it > 0L } ?: 0L
++            durationMs = d
++            if (!isScrubbing) {
++                positionMs = player.currentPosition.coerceAtLeast(0L)
++            }
++            delay(250L)
++        }
++    }
++
++    LaunchedEffect(controlsVisible, isPlaying, isScrubbing) {
++        if (controlsVisible && isPlaying && !isScrubbing) {
++            delay(3000L)
++            controlsVisible = false
++        }
++    }
++
++    val shownPos = if (isScrubbing) scrubPositionMs else positionMs
++    val progressFrac = if (durationMs > 0L) (shownPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
++
++    Box(
++        modifier = modifier.clickable(
++            interactionSource = remember { MutableInteractionSource() },
++            indication = null
++        ) { controlsVisible = !controlsVisible }
++    ) {
++        AspectCorrectVideoTexture(
++            player = player,
++            resizeMode = PlayerResizeMode.FIT,
++            onTextureReady = { textureViewRef = it },
++            modifier = Modifier.fillMaxSize()
 +        )
 +
++        // Subtle shutter flash when frame is captured as thumbnail
++        AnimatedVisibility(
++            visible = flashVisible,
++            enter = fadeIn(),
++            exit = fadeOut(),
++            modifier = Modifier.fillMaxSize()
++        ) {
++            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.35f)))
++        }
++
 +        if (controlsVisible) {
-+            if (!isScrubbing) {
++            // Top bar (title + camera + fullscreen)
++            Box(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .align(Alignment.TopCenter)
++                    .background(
++                        Brush.verticalGradient(
++                            listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
++                        )
++                    )
++                    .padding(horizontal = 8.dp, vertical = 4.dp)
++            ) {
 +                Row(
-+                    modifier = Modifier
-+                        .align(Alignment.TopCenter)
-+                        .fillMaxWidth()
-+                        .padding(horizontal = 12.dp, vertical = 8.dp),
++                    modifier = Modifier.fillMaxWidth(),
 +                    verticalAlignment = Alignment.CenterVertically
 +                ) {
-+                    if (title.isNotBlank()) {
-+                        Text(
-+                            text = title,
-+                            maxLines = 1,
-+                            color = Color.White,
-+                            style = MaterialTheme.typography.titleSmall.copy(
-+                                shadow = Shadow(
-+                                    color = Color.Black.copy(alpha = 0.8f),
-+                                    offset = Offset(0f, 1.5f),
-+                                    blurRadius = 4f
-+                                )
-+                            ),
-+                            modifier = Modifier
-+                                .weight(1f)
-+                                .basicMarquee(iterations = Int.MAX_VALUE)
-+                        )
-+                    } else {
-+                        Spacer(Modifier.weight(1f))
-+                    }
++                    Text(
++                        text = title,
++                        color = Color.White,
++                        style = MaterialTheme.typography.labelLarge.copy(
++                            shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f), 4f)
++                        ),
++                        maxLines = 1,
++                        modifier = Modifier
++                            .weight(1f)
++                            .basicMarquee(iterations = Int.MAX_VALUE)
++                            .padding(end = 4.dp)
++                    )
 +                    if (onCaptureThumbnail != null) {
-+                        IconButton(onClick = { captureCurrentFrame() }) {
++                        IconButton(
++                            onClick = {
++                                val ok = captureTextureFrame(textureViewRef, onCaptureThumbnail)
++                                if (ok) {
++                                    hapticTick()
++                                    flashVisible = true
++                                    Toast.makeText(context, "Thumbnail captured", Toast.LENGTH_SHORT).show()
++                                } else {
++                                    Toast.makeText(context, "Wait for video frame to load", Toast.LENGTH_SHORT).show()
++                                }
++                            },
++                            modifier = Modifier.size(34.dp)
++                        ) {
 +                            Icon(
 +                                imageVector = Icons.Filled.PhotoCamera,
-+                                contentDescription = "Use frame as thumbnail",
-+                                tint = Color.White
++                                contentDescription = "Capture thumbnail",
++                                tint = Color.White,
++                                modifier = Modifier.size(20.dp)
 +                            )
 +                        }
 +                    }
-+                    IconButton(onClick = onToggleFullscreen) {
-+                        Icon(
-+                            imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
-+                            tint = Color.White
-+                        )
-+                    }
-+                }
-+
-+                Row(
-+                    modifier = Modifier.align(Alignment.Center),
-+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-+                    verticalAlignment = Alignment.CenterVertically
-+                ) {
 +                    IconButton(
-+                        onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
-+                        modifier = Modifier
-+                            .size(40.dp)
-+                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-+                    ) {
-+                        Icon(Icons.Filled.Replay10, contentDescription = "Rewind 10s", tint = Color.White)
-+                    }
-+                    IconButton(
-+                        onClick = { if (playing) player.pause() else player.play() },
-+                        modifier = Modifier
-+                            .size(52.dp)
-+                            .background(Color.Black.copy(alpha = 0.65f), CircleShape)
++                        onClick = onEnterFullscreen,
++                        modifier = Modifier.size(34.dp)
 +                    ) {
 +                        Icon(
-+                            imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-+                            contentDescription = if (playing) "Pause" else "Play",
++                            imageVector = Icons.Filled.Fullscreen,
++                            contentDescription = "Fullscreen",
 +                            tint = Color.White,
-+                            modifier = Modifier.size(30.dp)
++                            modifier = Modifier.size(22.dp)
 +                        )
-+                    }
-+                    IconButton(
-+                        onClick = {
-+                            val maxDur = player.duration.coerceAtLeast(0L)
-+                            val target = (player.currentPosition + 10_000L).let {
-+                                if (maxDur > 0L) it.coerceAtMost(maxDur) else it
-+                            }
-+                            player.seekTo(target)
-+                        },
-+                        modifier = Modifier
-+                            .size(40.dp)
-+                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-+                    ) {
-+                        Icon(Icons.Filled.Forward10, contentDescription = "Forward 10s", tint = Color.White)
 +                    }
 +                }
 +            }
 +
++            // Center transport buttons (cleanly separated from bottom scrub bar)
++            Row(
++                modifier = Modifier.align(Alignment.Center),
++                horizontalArrangement = Arrangement.spacedBy(22.dp),
++                verticalAlignment = Alignment.CenterVertically
++            ) {
++                IconButton(
++                    onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
++                    modifier = Modifier
++                        .size(40.dp)
++                        .background(Color.Black.copy(alpha = 0.50f), CircleShape)
++                ) {
++                    Icon(Icons.Filled.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(22.dp))
++                }
++                IconButton(
++                    onClick = { if (player.isPlaying) player.pause() else player.play() },
++                    modifier = Modifier
++                        .size(50.dp)
++                        .background(Color.Black.copy(alpha = 0.62f), CircleShape)
++                ) {
++                    Icon(
++                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
++                        contentDescription = if (isPlaying) "Pause" else "Play",
++                        tint = Color.White,
++                        modifier = Modifier.size(28.dp)
++                    )
++                }
++                IconButton(
++                    onClick = {
++                        val maxPos = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
++                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(maxPos))
++                    },
++                    modifier = Modifier
++                        .size(40.dp)
++                        .background(Color.Black.copy(alpha = 0.50f), CircleShape)
++                ) {
++                    Icon(Icons.Filled.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(22.dp))
++                }
++            }
++
++            // Sleek YouTube-style bottom timestamp + ultra-slim interactive scrub bar
 +            Column(
 +                modifier = Modifier
-+                    .align(Alignment.BottomCenter)
 +                    .fillMaxWidth()
++                    .align(Alignment.BottomCenter)
 +                    .background(
 +                        Brush.verticalGradient(
-+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
++                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
 +                        )
 +                    )
-+                    .padding(horizontal = 12.dp, vertical = 6.dp)
++                    .padding(horizontal = 10.dp, vertical = 6.dp)
 +            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
++                    Text(
++                        text = "${Formatters.duration(shownPos)} / ${Formatters.duration(durationMs)}",
++                        color = Color.White,
++                        style = MaterialTheme.typography.labelSmall,
++                        fontWeight = FontWeight.Medium
++                    )
++                }
++                Spacer(Modifier.height(4.dp))
 +                Box(
 +                    modifier = Modifier
 +                        .fillMaxWidth()
-+                        .onSizeChanged { sliderWidthPx = it.width.coerceAtLeast(1) }
-+                ) {
-+                    scrubTarget?.let { target ->
-+                        val fraction = (target / safeDuration).coerceIn(0f, 1f)
-+                        val maxOffset = (sliderWidthPx - 120).coerceAtLeast(0)
-+                        Box(
-+                            modifier = Modifier
-+                                .offset { IntOffset((fraction * maxOffset).roundToInt(), -62) }
-+                                .background(Color.Black.copy(alpha = 0.85f), CircleShape)
-+                                .padding(horizontal = 10.dp, vertical = 4.dp)
-+                        ) {
-+                            Text(
-+                                text = Formatters.duration(target.toLong()),
-+                                style = MaterialTheme.typography.labelMedium,
-+                                fontWeight = FontWeight.SemiBold,
-+                                color = Color.White
-+                            )
++                        .height(18.dp)
++                        .pointerInput(durationMs) {
++                            detectTapGestures { offset ->
++                                if (durationMs > 0L && size.width > 0) {
++                                    val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
++                                    val target = (f * durationMs).toLong()
++                                    player.setSeekParameters(SeekParameters.EXACT)
++                                    player.seekTo(target)
++                                    positionMs = target
++                                }
++                            }
 +                        }
-+                    }
-+                    Slider(
-+                        value = (scrubTarget ?: position.toFloat()).coerceIn(0f, safeDuration),
-+                        onValueChange = { value ->
-+                            scrubTarget = value
-+                            val now = System.currentTimeMillis()
-+                            if (now - lastLiveSeekAt >= 150L) {
-+                                lastLiveSeekAt = now
-+                                player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-+                                player.seekTo(value.toLong())
-+                            }
++                        .pointerInput(durationMs) {
++                            detectHorizontalDragGestures(
++                                onDragStart = { offset ->
++                                    if (durationMs > 0L && size.width > 0) {
++                                        isScrubbing = true
++                                        val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
++                                        scrubPositionMs = (f * durationMs).toLong()
++                                    }
++                                },
++                                onDragEnd = {
++                                    if (isScrubbing && durationMs > 0L) {
++                                        player.setSeekParameters(SeekParameters.EXACT)
++                                        player.seekTo(scrubPositionMs)
++                                        positionMs = scrubPositionMs
++                                    }
++                                    isScrubbing = false
++                                },
++                                onDragCancel = { isScrubbing = false },
++                                onHorizontalDrag = { change, _ ->
++                                    if (durationMs > 0L && size.width > 0) {
++                                        val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
++                                        scrubPositionMs = (f * durationMs).toLong()
++                                    }
++                                }
++                            )
 +                        },
-+                        onValueChangeFinished = {
-+                            player.setSeekParameters(SeekParameters.DEFAULT)
-+                            scrubTarget?.let { target ->
-+                                val ms = target.toLong()
-+                                position = ms
-+                                player.seekTo(ms)
-+                            }
-+                            scrubTarget = null
-+                        },
-+                        valueRange = 0f..safeDuration
-+                    )
-+                }
-+                Row(
-+                    modifier = Modifier.fillMaxWidth(),
-+                    horizontalArrangement = Arrangement.SpaceBetween
++                    contentAlignment = Alignment.Center
 +                ) {
-+                    Text(
-+                        text = Formatters.duration(scrubTarget?.toLong() ?: position),
-+                        style = MaterialTheme.typography.labelSmall,
-+                        color = Color.White
-+                    )
-+                    Text(
-+                        text = Formatters.duration(duration),
-+                        style = MaterialTheme.typography.labelSmall,
-+                        color = Color.White.copy(alpha = 0.85f)
-+                    )
++                    val accentColor = MaterialTheme.colorScheme.primary
++                    Canvas(modifier = Modifier.fillMaxWidth().height(12.dp)) {
++                        val trackH = 3.dp.toPx()
++                        val cy = size.height / 2f
++                        drawRoundRect(
++                            color = Color.White.copy(alpha = 0.30f),
++                            topLeft = Offset(0f, cy - trackH / 2f),
++                            size = Size(size.width, trackH),
++                            cornerRadius = CornerRadius(trackH, trackH)
++                        )
++                        val activeW = size.width * progressFrac
++                        drawRoundRect(
++                            color = accentColor,
++                            topLeft = Offset(0f, cy - trackH / 2f),
++                            size = Size(activeW, trackH),
++                            cornerRadius = CornerRadius(trackH, trackH)
++                        )
++                        drawCircle(
++                            color = accentColor,
++                            radius = if (isScrubbing) 6.5.dp.toPx() else 4.5.dp.toPx(),
++                            center = Offset(activeW.coerceIn(0f, size.width), cy)
++                        )
++                    }
 +                }
 +            }
 +        }
 +    }
 +}
-diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
++
++/**
++ * Fullscreen player connected directly to the Main CloudVault PlayerControls + PlayerSession,
++ * with auto/manual landscape rotation, aspect ratio modes, lock, speed, and thumbnail capture.
++ */
++@OptIn(UnstableApi::class)
++@Composable
++private fun FullscreenMainExoPlayerDialog(
++    player: ExoPlayer,
++    title: String,
++    onDismiss: () -> Unit,
++    onCaptureThumbnail: ((ByteArray) -> Unit)?
++) {
++    val context = LocalContext.current
++    val activity = LocalActivity.current
++    val view = LocalView.current
++    val hapticTick = LocalHapticTick.current
++    val session = remember { PlayerSession() }
++    var chromeVisible by remember { mutableStateOf(true) }
++    var locked by remember { mutableStateOf(false) }
++    var isLandscape by remember { mutableStateOf(false) }
++    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
++    var flashVisible by remember { mutableStateOf(false) }
++
++    LaunchedEffect(flashVisible) {
++        if (flashVisible) {
++            delay(140L)
++            flashVisible = false
++        }
++    }
++
++    LaunchedEffect(chromeVisible, locked, session.scrubbing) {
++        if (chromeVisible && !locked && !session.scrubbing) {
++            delay(3500L)
++            chromeVisible = false
++        }
++    }
++
++    DisposableEffect(activity) {
++        val window = activity?.window
++        val controller = window?.let { WindowInsetsControllerCompat(it, view) }
++        controller?.systemBarsBehavior =
++            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++        controller?.hide(WindowInsetsCompat.Type.systemBars())
++        onDispose {
++            controller?.show(WindowInsetsCompat.Type.systemBars())
++            if (activity != null && activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
++                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
++            }
++        }
++    }
++
++    Dialog(
++        onDismissRequest = onDismiss,
++        properties = DialogProperties(
++            usePlatformDefaultWidth = false,
++            decorFitsSystemWindows = false
++        )
++    ) {
++        Box(
++            modifier = Modifier
++                .fillMaxSize()
++                .background(Color.Black)
++                .clickable(
++                    interactionSource = remember { MutableInteractionSource() },
++                    indication = null
++                ) {
++                    if (!locked) chromeVisible = !chromeVisible
++                }
++        ) {
++            AspectCorrectVideoTexture(
++                player = player,
++                resizeMode = session.resizeMode,
++                onTextureReady = { textureViewRef = it },
++                modifier = Modifier.fillMaxSize()
++            )
++
++            AnimatedVisibility(
++                visible = flashVisible,
++                enter = fadeIn(),
++                exit = fadeOut(),
++                modifier = Modifier.fillMaxSize()
++            ) {
++                Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.35f)))
++            }
++
++            if (locked) {
++                IconButton(
++                    onClick = {
++                        locked = false
++                        chromeVisible = true
++                    },
++                    modifier = Modifier
++                        .align(Alignment.CenterStart)
++                        .padding(start = 16.dp)
++                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
++                ) {
++                    Icon(Icons.Filled.LockOpen, contentDescription = "Unlock", tint = Color.White)
++                }
++            } else {
++                // Top bar: Back + MX-style borderless rolling marquee title + Camera + Rotate
++                AnimatedVisibility(
++                    visible = chromeVisible && !session.scrubbing,
++                    enter = fadeIn(),
++                    exit = fadeOut(),
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .align(Alignment.TopCenter)
++                ) {
++                    Row(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .background(
++                                Brush.verticalGradient(
++                                    listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
++                                )
++                            )
++                            .statusBarsPadding()
++                            .padding(horizontal = 8.dp, vertical = 6.dp),
++                        verticalAlignment = Alignment.CenterVertically
++                    ) {
++                        IconButton(onClick = onDismiss) {
++                            Icon(
++                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
++                                contentDescription = "Back",
++                                tint = Color.White
++                            )
++                        }
++                        Text(
++                            text = title,
++                            color = Color.White,
++                            style = MaterialTheme.typography.titleMedium.copy(
++                                shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 6f)
++                            ),
++                            maxLines = 1,
++                            modifier = Modifier
++                                .weight(1f)
++                                .basicMarquee(iterations = Int.MAX_VALUE)
++                                .padding(horizontal = 6.dp)
++                        )
++                        if (onCaptureThumbnail != null) {
++                            IconButton(
++                                onClick = {
++                                    val ok = captureTextureFrame(textureViewRef, onCaptureThumbnail)
++                                    if (ok) {
++                                        hapticTick()
++                                        flashVisible = true
++                                        Toast.makeText(context, "Thumbnail captured", Toast.LENGTH_SHORT).show()
++                                    }
++                                }
++                            ) {
++                                Icon(
++                                    imageVector = Icons.Filled.PhotoCamera,
++                                    contentDescription = "Capture thumbnail",
++                                    tint = Color.White
++                                )
++                            }
++                        }
++                        IconButton(
++                            onClick = {
++                                isLandscape = !isLandscape
++                                activity?.requestedOrientation = if (isLandscape) {
++                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
++                                } else {
++                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
++                                }
++                            }
++                        ) {
++                            Icon(
++                                imageVector = Icons.Filled.ScreenRotation,
++                                contentDescription = "Rotate screen",
++                                tint = Color.White
++                            )
++                        }
++                    }
++                }
++
++                // Reuse the exact Main CloudVault PlayerControls!
++                PlayerControls(
++                    player = player,
++                    session = session,
++                    visible = chromeVisible,
++                    audioOnly = false,
++                    resizeMode = session.resizeMode,
++                    onCycleResizeMode = { session.resizeMode = session.resizeMode.next() },
++                    onInteraction = { chromeVisible = true },
++                    onLock = {
++                        locked = true
++                        chromeVisible = false
++                    }
++                )
++            }
++        }
++    }
++}
+diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..ed92f24
+index 0000000..00d2d85
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,276 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.annotation.SuppressLint
@@ -1117,14 +1536,15 @@ index 0000000..ed92f24
 +import androidx.compose.ui.viewinterop.AndroidView
 +import java.net.InetAddress
 +import java.util.Collections
++import java.util.concurrent.atomic.AtomicReference
 +
-+private val STREAM_EXT_REGEX = Regex("""\.(?:m3u8|mp4|mkv|webm|mov)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
++private val STREAM_EXT_REGEX = Regex("""\.(?:m3u8|mp4|mkv|webm|mov|mpd)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
 +private val NON_VIDEO_EXT_REGEX = Regex(
 +    """\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|json|xml|vtt|srt|ts|m4s|html|htm)(?:[?#]|$)""",
 +    RegexOption.IGNORE_CASE
 +)
 +private val VIDEO_PATH_HINT_REGEX = Regex(
-+    """(?:mime=video|videoplayback|master\.m3u8|index\.m3u8|playlist\.m3u8|/manifest|/hls/|/get_file/|/stream/)""",
++    """(?:mime=video|videoplayback|master\.m3u8|index\.m3u8|playlist\.m3u8|/manifest|/hls/|/get_file/|/stream/|/video_url)""",
 +    RegexOption.IGNORE_CASE
 +)
 +
@@ -1135,6 +1555,15 @@ index 0000000..ed92f24
 +    return;
 +  }
 +  window.__cvHooked = true;
++  function getPageTitle() {
++    try {
++      var og = document.querySelector('meta[property="og:title"]');
++      if (og && og.content && og.content.trim()) return og.content.trim();
++      var h1 = document.querySelector('h1');
++      if (h1 && h1.textContent && h1.textContent.trim().length > 3) return h1.textContent.trim();
++      return (document.title || '').trim();
++    } catch(e) { return ''; }
++  }
 +  function report(u, lbl) {
 +    if (!u || typeof u !== 'string') return;
 +    if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) {
@@ -1142,12 +1571,13 @@ index 0000000..ed92f24
 +    }
 +    var low = u.toLowerCase();
 +    if (low.indexOf('preview') !== -1 || low.indexOf('thumb') !== -1 || low.indexOf('sprite') !== -1) return;
-+    if (/\.(m3u8|mp4|mkv|webm|mov)(\?|#|$)/i.test(low) ||
++    if (/\.(m3u8|mp4|mkv|webm|mov|mpd)(\?|#|$)/i.test(low) ||
 +        low.indexOf('mime=video') !== -1 ||
 +        low.indexOf('videoplayback') !== -1 ||
++        low.indexOf('/get_file/') !== -1 ||
 +        low.indexOf('/manifest') !== -1 ||
 +        low.indexOf('/hls/') !== -1) {
-+      try { CloudVaultSniffer.onVideoUrl(u, lbl || '', window.location.href); } catch(e) {}
++      try { CloudVaultSniffer.onVideoUrl(u, lbl || '', window.location.href, getPageTitle()); } catch(e) {}
 +    }
 +  }
 +  function scanDom() {
@@ -1165,7 +1595,7 @@ index 0000000..ed92f24
 +      var rx = /https?:\/\/[^"'\s<>\\]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?/gi;
 +      for (var j = 0; j < scripts.length; j++) {
 +        var txt = scripts[j].textContent || '';
-+        if (txt.length > 0 && txt.length < 300000) {
++        if (txt.length > 0 && txt.length < 350000) {
 +          var m;
 +          while ((m = rx.exec(txt)) !== null) {
 +            report(m[0].replace(/\\\//g, '/'), '');
@@ -1191,7 +1621,7 @@ index 0000000..ed92f24
 +    return origOpen.apply(this, arguments);
 +  };
 +  scanDom();
-+  setInterval(scanDom, 1500);
++  setInterval(scanDom, 1200);
 +})();
 +"""
 +
@@ -1232,6 +1662,7 @@ index 0000000..ed92f24
 +    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 +    val seen = remember(pageUrl) { Collections.synchronizedSet(mutableSetOf<String>()) }
 +    var webViewRef: WebView? = remember(pageUrl) { null }
++    val latestPageTitle = remember(pageUrl) { AtomicReference<String?>(null) }
 +
 +    DisposableEffect(pageUrl) {
 +        onDispose {
@@ -1245,19 +1676,29 @@ index 0000000..ed92f24
 +        modifier = modifier,
 +        factory = { ctx ->
 +            WebView(ctx).apply {
-+                val ua = settings.userAgentString
++                // Present as standard Android Chrome (strip "; wv" token) so JS players load normally
++                val rawUa = settings.userAgentString ?: ""
++                val chromeUa = rawUa.replace("; wv", "").replace("Version/4.0 ", "")
++                settings.userAgentString = chromeUa
 +                settings.javaScriptEnabled = true
 +                settings.domStorageEnabled = true
 +                settings.mediaPlaybackRequiresUserGesture = false
 +                settings.allowFileAccess = false
 +                settings.allowContentAccess = false
++                settings.setGeolocationEnabled(false)
 +                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 +
 +                val cm = CookieManager.getInstance()
 +                cm.setAcceptCookie(true)
 +                cm.setAcceptThirdPartyCookies(this, true)
 +
-+                fun emitStream(rawUrl: String, referer: String?, label: String?, extraHeaders: Map<String, String> = emptyMap()) {
++                fun emitStream(
++                    rawUrl: String,
++                    referer: String?,
++                    label: String?,
++                    titleHint: String? = null,
++                    extraHeaders: Map<String, String> = emptyMap()
++                ) {
 +                    val clean = rawUrl.trim()
 +                    if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) return
 +                    val host = runCatching { android.net.Uri.parse(clean).host }.getOrNull()
@@ -1266,7 +1707,7 @@ index 0000000..ed92f24
 +                    if (!seen.add(clean)) return
 +
 +                    val headers = linkedMapOf<String, String>()
-+                    if (!ua.isNullOrBlank()) headers["User-Agent"] = ua
++                    if (chromeUa.isNotBlank()) headers["User-Agent"] = chromeUa
 +                    val ref = extraHeaders["Referer"] ?: extraHeaders["referer"] ?: referer ?: pageUrl
 +                    if (ref.isNotBlank()) headers["Referer"] = ref
 +                    val cookie = runCatching { cm.getCookie(clean) ?: cm.getCookie(ref) }.getOrNull()
@@ -1274,6 +1715,7 @@ index 0000000..ed92f24
 +
 +                    val lower = clean.lowercase()
 +                    val isHls = lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("/manifest")
++                    val resolvedTitle = titleHint?.trim()?.takeIf { it.isNotBlank() } ?: latestPageTitle.get()
 +                    mainHandler.post {
 +                        onStreamFound(
 +                            SniffedVideoStream(
@@ -1281,7 +1723,8 @@ index 0000000..ed92f24
 +                                isHls = isHls,
 +                                mimeHint = if (isHls) "application/x-mpegURL" else "video/mp4",
 +                                headers = headers,
-+                                label = label?.takeIf { it.isNotBlank() }
++                                label = label?.takeIf { it.isNotBlank() },
++                                pageTitle = resolvedTitle
 +                            )
 +                        )
 +                    }
@@ -1290,14 +1733,22 @@ index 0000000..ed92f24
 +                addJavascriptInterface(
 +                    object {
 +                        @JavascriptInterface
-+                        fun onVideoUrl(videoUrl: String, label: String, currentPage: String) {
-+                            emitStream(videoUrl, currentPage, label)
++                        fun onVideoUrl(videoUrl: String, label: String, currentPage: String, pageTitle: String) {
++                            if (pageTitle.isNotBlank()) latestPageTitle.set(pageTitle.trim())
++                            emitStream(videoUrl, currentPage, label, pageTitle)
 +                        }
 +                    },
 +                    "CloudVaultSniffer"
 +                )
 +
-+                webChromeClient = WebChromeClient()
++                webChromeClient = object : WebChromeClient() {
++                    override fun onReceivedTitle(view: WebView?, title: String?) {
++                        super.onReceivedTitle(view, title)
++                        if (!title.isNullOrBlank() && !title.startsWith("http", ignoreCase = true)) {
++                            latestPageTitle.set(title.trim())
++                        }
++                    }
++                }
 +                webViewClient = object : WebViewClient() {
 +                    override fun shouldOverrideUrlLoading(
 +                        view: WebView?,
@@ -1309,6 +1760,9 @@ index 0000000..ed92f24
 +
 +                    override fun onPageFinished(view: WebView?, url: String?) {
 +                        super.onPageFinished(view, url)
++                        if (!view?.title.isNullOrBlank() && !view?.title!!.startsWith("http", true)) {
++                            latestPageTitle.set(view.title?.trim())
++                        }
 +                        view?.evaluateJavascript(SNIFFER_JS_HOOK, null)
 +                    }
 +
@@ -1328,7 +1782,7 @@ index 0000000..ed92f24
 +                        val reqHeaders = request.requestHeaders ?: emptyMap()
 +                        val accept = reqHeaders["Accept"]?.lowercase() ?: reqHeaders["accept"]?.lowercase() ?: ""
 +                        if (looksLikeSniffableVideo(full) || accept.contains("video/")) {
-+                            emitStream(full, reqHeaders["Referer"] ?: pageUrl, null, reqHeaders)
++                            emitStream(full, reqHeaders["Referer"] ?: pageUrl, null, latestPageTitle.get(), reqHeaders)
 +                        }
 +                        return null
 +                    }
@@ -1338,6 +1792,173 @@ index 0000000..ed92f24
 +            }
 +        }
 +    )
++}
+diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
+new file mode 100644
+index 0000000..c3a892a
+--- /dev/null
++++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
+@@ -0,0 +1,161 @@
++package com.drdisagree.teledrive.presentation.platform
++
++import android.content.Context
++import com.drdisagree.teledrive.presentation.home.RemoteQualityOption
++import com.yausername.youtubedl_android.YoutubeDL
++import com.yausername.youtubedl_android.YoutubeDLRequest
++import java.util.concurrent.atomic.AtomicBoolean
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.doubleOrNull
++import kotlinx.serialization.json.intOrNull
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++object AndroidYtDlpExtractor {
++    private val initialized = AtomicBoolean(false)
++    private val initLock = Any()
++    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
++
++    fun ensureInitialized(context: Context): Boolean {
++        if (initialized.get()) return true
++        synchronized(initLock) {
++            if (initialized.get()) return true
++            return runCatching {
++                YoutubeDL.getInstance().init(context.applicationContext)
++                initialized.set(true)
++                true
++            }.getOrDefault(false)
++        }
++    }
++
++    suspend fun extract(context: Context, pageUrl: String): ExtractedVideoResult? =
++        withContext(Dispatchers.IO) {
++            if (!ensureInitialized(context)) return@withContext null
++            val trimmed = pageUrl.trim()
++            if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) {
++                return@withContext null
++            }
++
++            val rawJson = runCatching {
++                val request = YoutubeDLRequest(trimmed).apply {
++                    addOption("--dump-single-json")
++                    addOption("--no-playlist")
++                    addOption("--no-warnings")
++                    addOption("--no-check-certificates")
++                    addOption("--socket-timeout", "15")
++                }
++                YoutubeDL.getInstance().execute(request).out
++            }.getOrNull()?.trim() ?: return@withContext null
++
++            if (!rawJson.startsWith("{")) return@withContext null
++
++            runCatching { parseVideoJson(rawJson) }.getOrNull()
++        }
++
++    private fun parseVideoJson(rawJson: String): ExtractedVideoResult? {
++        val root = json.parseToJsonElement(rawJson).jsonObject
++        val targetObj: JsonObject = root["entries"]
++            ?.let { runCatching { it.jsonArray.firstOrNull()?.jsonObject }.getOrNull() }
++            ?: root
++
++        val title = targetObj["title"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
++        val thumbnailUrl = targetObj["thumbnail"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
++        val rootHeaders = parseHeaders(targetObj["http_headers"] as? JsonObject)
++
++        val candidates = mutableListOf<RemoteQualityOption>()
++        val formatsArray = targetObj["formats"]?.let { runCatching { it.jsonArray }.getOrNull() }
++
++        if (formatsArray != null) {
++            for (elem in formatsArray) {
++                val f = runCatching { elem.jsonObject }.getOrNull() ?: continue
++                val streamUrl = f["url"]?.jsonPrimitive?.content?.trim() ?: continue
++                if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) continue
++
++                val vcodec = f["vcodec"]?.jsonPrimitive?.content?.lowercase() ?: ""
++                val acodec = f["acodec"]?.jsonPrimitive?.content?.lowercase() ?: ""
++                val ext = f["ext"]?.jsonPrimitive?.content?.lowercase() ?: ""
++                val protocol = f["protocol"]?.jsonPrimitive?.content?.lowercase() ?: ""
++
++                // Skip audio-only or storyboard/image formats
++                if (vcodec == "none" || ext in setOf("mhtml", "jpg", "jpeg", "png", "webp", "vtt", "srt")) continue
++
++                val isHls = protocol.contains("m3u8") || streamUrl.lowercase().contains(".m3u8")
++                // Prefer combined video+audio streams or HLS playlists (which mux audio)
++                val hasAudio = acodec.isNotBlank() && acodec != "none"
++                if (!hasAudio && !isHls) continue
++
++                val height = f["height"]?.jsonPrimitive?.intOrNull ?: 0
++                val width = f["width"]?.jsonPrimitive?.intOrNull ?: 0
++                val tbrKbps = f["tbr"]?.jsonPrimitive?.doubleOrNull ?: 0.0
++                val bwBps = (tbrKbps * 1000.0).toLong().coerceAtLeast(0L)
++                val fmtHeaders = parseHeaders(f["http_headers"] as? JsonObject).ifEmpty { rootHeaders }
++                val res = if (width > 0 && height > 0) "${width}x$height" else null
++                val label = when {
++                    height > 0 -> "${height}p"
++                    else -> f["format_note"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
++                        ?: if (isHls) "Auto (HLS)" else "Standard"
++                }
++
++                candidates += RemoteQualityOption(
++                    label = label,
++                    url = streamUrl,
++                    isHls = isHls,
++                    bandwidthBps = bwBps,
++                    resolution = res,
++                    headers = fmtHeaders
++                )
++            }
++        }
++
++        // Deduplicate by label keeping highest bandwidth (prefer direct MP4 over HLS at same height)
++        val deduped = candidates
++            .groupBy { it.label }
++            .values
++            .map { group ->
++                group.sortedWith(
++                    compareBy<RemoteQualityOption> { it.isHls }
++                        .thenByDescending { it.bandwidthBps }
++                ).first()
++            }
++            .sortedByDescending { option ->
++                Regex("""(\d+)p""").find(option.label)?.groupValues?.get(1)?.toIntOrNull() ?: 0
++            }
++
++        val finalQualities = if (deduped.isNotEmpty()) {
++            deduped
++        } else {
++            val directUrl = targetObj["url"]?.jsonPrimitive?.content?.trim()
++                ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
++                ?: return null
++            val isHls = directUrl.lowercase().contains(".m3u8")
++            listOf(
++                RemoteQualityOption(
++                    label = if (isHls) "Auto (HLS)" else "Original",
++                    url = directUrl,
++                    isHls = isHls,
++                    headers = rootHeaders
++                )
++            )
++        }
++
++        return ExtractedVideoResult(
++            title = title,
++            qualities = finalQualities,
++            thumbnailUrl = thumbnailUrl
++        )
++    }
++
++    private fun parseHeaders(obj: JsonObject?): Map<String, String> {
++        if (obj == null) return emptyMap()
++        val map = linkedMapOf<String, String>()
++        for ((k, v) in obj) {
++            val value = runCatching { v.jsonPrimitive.content }.getOrNull()
++            if (!value.isNullOrBlank()) map[k] = value
++        }
++        return map
++    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt
 index 640472e..0e47972 100644
@@ -2192,6 +2813,18 @@ index 382204a..0178c2c 100644
                      )
                  }
              }
+diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
+index 934a616..a8017d9 100644
+--- a/android/src/main/res/values/strings.xml
++++ b/android/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App-wide -->
+-    <string name="app_name">TeleDrive</string>
++    <string name="app_name">CloudVault</string>
+ 
+     <!-- Shared labels and dialogs -->
+     <string name="common_actions">More actions</string>
 diff --git a/android/src/main/res/values-ar/strings.xml b/android/src/main/res/values-ar/strings.xml
 index e1bfa7e..5370e81 100644
 --- a/android/src/main/res/values-ar/strings.xml
@@ -2396,18 +3029,6 @@ index 9283c5b..ce3979a 100644
  
      <!-- Shared labels and dialogs -->
      <string name="common_actions">更多操作</string>
-diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
-index 934a616..a8017d9 100644
---- a/android/src/main/res/values/strings.xml
-+++ b/android/src/main/res/values/strings.xml
-@@ -1,6 +1,6 @@
- <resources>
-     <!-- App-wide -->
--    <string name="app_name">TeleDrive</string>
-+    <string name="app_name">CloudVault</string>
- 
-     <!-- Shared labels and dialogs -->
-     <string name="common_actions">More actions</string>
 diff --git a/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt b/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt
 index 15c13a9..23d0a93 100644
 --- a/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt
@@ -2434,17 +3055,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..1b5f586 100644
+index f1acc86..96973e5 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "4.8.0"
++appVersion = "4.9.0"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "21"
++appVersionCode = "22"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -2723,7 +3344,7 @@ index 2be1e1b..6775144 100644
          this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES] = prefs.autoLockTimeoutMinutes
          this[PreferenceKeys.ENCRYPT_FILES] = prefs.encryptFiles
          this[PreferenceKeys.DELETE_AFTER_UPLOAD] = prefs.deleteAfterUpload
-diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt
+diff --git a/intermediate/claude_audit_test/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt
 new file mode 100644
 index 0000000..0b29b93
 --- /dev/null
@@ -3190,6 +3811,147 @@ index 6de2faa..6c4ff2c 100644
      override suspend fun clearFinished(chatId: Long?) {
          transferDao.clearFinished(chatId)
          syncFileStates()
+diff --git a/ui/src/commonMain/composeResources/values/strings.xml b/ui/src/commonMain/composeResources/values/strings.xml
+index 88fb09f..ac35159 100644
+--- a/ui/src/commonMain/composeResources/values/strings.xml
++++ b/ui/src/commonMain/composeResources/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App-wide -->
+-    <string name="app_name">TeleDrive</string>
++    <string name="app_name">CloudVault</string>
+     <string name="app_backed_up">Backed up</string>
+     <string name="app_drive_recreated">Your drive was deleted in Telegram, so a new empty one was created</string>
+     <string name="app_no_results">No results</string>
+@@ -73,14 +73,14 @@
+         <item quantity="other">%1$d files queued</item>
+     </plurals>
+     <plurals name="home_transfers_in_progress">
+-        <item quantity="one">%1$d transfer in progress</item>
+-        <item quantity="other">%1$d transfers in progress</item>
++        <item quantity="one">%1$d upload in progress</item>
++        <item quantity="other">%1$d uploads in progress</item>
+     </plurals>
+     <string name="home_transfers_done">%1$s done · %2$s of %3$s</string>
+     <string name="home_session_detail">%1$s · %2$s of %3$s</string>
+     <plurals name="home_transfers_failed">
+-        <item quantity="one">%1$d transfer failed</item>
+-        <item quantity="other">%1$d transfers failed</item>
++        <item quantity="one">%1$d upload failed</item>
++        <item quantity="other">%1$d uploads failed</item>
+     </plurals>
+     <plurals name="transfers_more_queued">
+         <item quantity="one">%1$d more not shown</item>
+@@ -89,7 +89,8 @@
+ 
+     <!-- Bottom navigation -->
+     <string name="nav_files">Files</string>
+-    <string name="nav_gallery">Gallery</string>
++    <string name="nav_gallery">Photos</string>
++    <string name="nav_videos">Videos</string>
+     <string name="nav_home">Home</string>
+     <string name="nav_settings">Settings</string>
+ 
+@@ -282,8 +283,8 @@
+ 
+     <!-- Home -->
+     <plurals name="home_active_transfers">
+-        <item quantity="one">%1$d active transfer</item>
+-        <item quantity="other">%1$d active transfers</item>
++        <item quantity="one">%1$d active upload</item>
++        <item quantity="other">%1$d active uploads</item>
+     </plurals>
+     <string name="home_backing_up">Backing up…</string>
+     <string name="home_backup_waiting_charger">Waiting for charger</string>
+@@ -325,8 +326,8 @@
+     <string name="home_status_rebuilding">Rebuilding index…</string>
+     <string name="home_status_syncing">Syncing…</string>
+     <string name="home_switched_drive">Switched to %1$s</string>
+-    <string name="home_transfer_history">Transfer history</string>
+-    <string name="home_transfer_history_subtitle">Uploads and downloads</string>
++    <string name="home_transfer_history">Upload history</string>
++    <string name="home_transfer_history_subtitle">Active and finished uploads</string>
+     <string name="home_waiting_count">%1$d waiting</string>
+ 
+     <!-- Search -->
+@@ -614,24 +615,24 @@
+     <string name="transfer_type_download">Download</string>
+     <string name="transfer_type_restore">Restore</string>
+     <string name="transfer_type_upload">Upload</string>
+-    <string name="transfers">Transfers</string>
++    <string name="transfers">Uploads</string>
+     <string name="transfers_cancel">Cancel all</string>
+-    <string name="transfers_cancel_transfers">Cancel all transfers?</string>
++    <string name="transfers_cancel_transfers">Cancel all uploads?</string>
+     <string name="transfers_clear_finished">Clear finished</string>
+-    <string name="transfers_clear_finished_transfers">Clear finished transfers?</string>
++    <string name="transfers_clear_finished_transfers">Clear finished uploads?</string>
+     <string name="transfers_completed_canceled_entries_removed">Completed and canceled entries are removed from this list. Your files are not affected.</string>
+     <string name="transfers_failed">Failed</string>
+     <string name="transfers_failed_downloads">Failed downloads</string>
+-    <string name="transfers_failed_transfers">Failed transfers</string>
++    <string name="transfers_failed_transfers">Failed uploads</string>
+     <string name="transfers_failed_uploads">Failed uploads</string>
+-    <string name="transfers_no_transfers">No transfers</string>
++    <string name="transfers_no_transfers">No uploads</string>
+     <string name="transfers_pause">Pause all</string>
+     <string name="transfers_queued_running_paused_failed">Queued, running, paused and failed transfers are canceled. Files already uploaded stay in Telegram.</string>
+     <string name="transfers_resume">Resume all</string>
+     <string name="transfers_section_active">Active</string>
+     <string name="transfers_section_finished">Finished</string>
+     <string name="transfers_section_paused">Paused</string>
+-    <string name="transfers_uploads_downloads_appear_here">Uploads and downloads appear here.</string>
++    <string name="transfers_uploads_downloads_appear_here">Your uploads appear here.</string>
+ 
+     <!-- Drives and channels -->
+     <string name="channels_channel_container">channel-container</string>
+@@ -669,7 +670,7 @@
+     <string name="settings_section_about_title">About</string>
+     <string name="settings_section_account_subtitle">Drives, index, log out</string>
+     <string name="settings_section_account_title">Account</string>
+-    <string name="settings_section_advanced_subtitle">Proxy, transfers, debugging</string>
++    <string name="settings_section_advanced_subtitle">Proxy, uploads, debugging</string>
+     <string name="settings_section_advanced_title">Advanced</string>
+     <string name="settings_section_appearance_subtitle">Theme, grid, layout</string>
+     <string name="settings_section_appearance_title">Appearance</string>
+@@ -721,7 +722,7 @@
+     <string name="settings_group_schedule">Schedule</string>
+     <string name="settings_group_rules">Rules</string>
+     <string name="settings_group_network">Network</string>
+-    <string name="settings_group_transfers">Transfers</string>
++    <string name="settings_group_transfers">Uploads</string>
+     <string name="settings_group_debugging">Debugging</string>
+     <string name="settings_backup_interval">Backup interval</string>
+     <string name="settings_folder_unreadable">That folder cannot be read directly</string>
+@@ -737,6 +738,17 @@
+     <string name="settings_start_with_computer_summary">Opens in the tray so backups keep running</string>
+ 
+     <!-- Settings: storage -->
++    <string name="settings_auto_download">Auto-download when opening</string>
++    <string name="settings_auto_download_wifi_only">Auto-download on Wi-Fi only</string>
++    <string-array name="auto_download_limit_labels">
++        <item>Off</item>
++        <item>5 MB</item>
++        <item>10 MB</item>
++        <item>25 MB</item>
++        <item>50 MB</item>
++        <item>100 MB</item>
++        <item>No limit</item>
++    </string-array>
+     <string name="settings_auto_clear_trash">Auto-clear trash</string>
+     <string name="settings_cache_current_size">Currently %1$s</string>
+     <string name="settings_cache_limit">Cache limit</string>
+@@ -860,8 +872,8 @@
+     <string name="settings_proxy">Proxy</string>
+     <string name="settings_proxy_subtitle">Reach Telegram where it is blocked</string>
+     <string name="settings_retry_attempts">Retry attempts</string>
+-    <string name="settings_transfers_wi_fi_only">Transfer on Wi-Fi only</string>
+-    <string name="settings_transfers_wi_fi_only_summary">Applies to all uploads, downloads and backups</string>
++    <string name="settings_transfers_wi_fi_only">Download on Wi-Fi only</string>
++    <string name="settings_transfers_wi_fi_only_summary">Applies to downloads, uploads and backups</string>
+ 
+     <!-- Exclusions -->
+     <string name="exclusions_change_file">Change file</string>
 diff --git a/ui/src/commonMain/composeResources/values-ar/strings.xml b/ui/src/commonMain/composeResources/values-ar/strings.xml
 index 94ccf0b..c8a6246 100644
 --- a/ui/src/commonMain/composeResources/values-ar/strings.xml
@@ -3394,147 +4156,6 @@ index 118c44f..327f6b8 100644
      <string name="app_backed_up">已备份</string>
      <string name="app_drive_recreated">你的云端硬盘在 Telegram 中已被删除，因此创建了一个新的空硬盘</string>
      <string name="app_no_results">无结果</string>
-diff --git a/ui/src/commonMain/composeResources/values/strings.xml b/ui/src/commonMain/composeResources/values/strings.xml
-index 88fb09f..ac35159 100644
---- a/ui/src/commonMain/composeResources/values/strings.xml
-+++ b/ui/src/commonMain/composeResources/values/strings.xml
-@@ -1,6 +1,6 @@
- <resources>
-     <!-- App-wide -->
--    <string name="app_name">TeleDrive</string>
-+    <string name="app_name">CloudVault</string>
-     <string name="app_backed_up">Backed up</string>
-     <string name="app_drive_recreated">Your drive was deleted in Telegram, so a new empty one was created</string>
-     <string name="app_no_results">No results</string>
-@@ -73,14 +73,14 @@
-         <item quantity="other">%1$d files queued</item>
-     </plurals>
-     <plurals name="home_transfers_in_progress">
--        <item quantity="one">%1$d transfer in progress</item>
--        <item quantity="other">%1$d transfers in progress</item>
-+        <item quantity="one">%1$d upload in progress</item>
-+        <item quantity="other">%1$d uploads in progress</item>
-     </plurals>
-     <string name="home_transfers_done">%1$s done · %2$s of %3$s</string>
-     <string name="home_session_detail">%1$s · %2$s of %3$s</string>
-     <plurals name="home_transfers_failed">
--        <item quantity="one">%1$d transfer failed</item>
--        <item quantity="other">%1$d transfers failed</item>
-+        <item quantity="one">%1$d upload failed</item>
-+        <item quantity="other">%1$d uploads failed</item>
-     </plurals>
-     <plurals name="transfers_more_queued">
-         <item quantity="one">%1$d more not shown</item>
-@@ -89,7 +89,8 @@
- 
-     <!-- Bottom navigation -->
-     <string name="nav_files">Files</string>
--    <string name="nav_gallery">Gallery</string>
-+    <string name="nav_gallery">Photos</string>
-+    <string name="nav_videos">Videos</string>
-     <string name="nav_home">Home</string>
-     <string name="nav_settings">Settings</string>
- 
-@@ -282,8 +283,8 @@
- 
-     <!-- Home -->
-     <plurals name="home_active_transfers">
--        <item quantity="one">%1$d active transfer</item>
--        <item quantity="other">%1$d active transfers</item>
-+        <item quantity="one">%1$d active upload</item>
-+        <item quantity="other">%1$d active uploads</item>
-     </plurals>
-     <string name="home_backing_up">Backing up…</string>
-     <string name="home_backup_waiting_charger">Waiting for charger</string>
-@@ -325,8 +326,8 @@
-     <string name="home_status_rebuilding">Rebuilding index…</string>
-     <string name="home_status_syncing">Syncing…</string>
-     <string name="home_switched_drive">Switched to %1$s</string>
--    <string name="home_transfer_history">Transfer history</string>
--    <string name="home_transfer_history_subtitle">Uploads and downloads</string>
-+    <string name="home_transfer_history">Upload history</string>
-+    <string name="home_transfer_history_subtitle">Active and finished uploads</string>
-     <string name="home_waiting_count">%1$d waiting</string>
- 
-     <!-- Search -->
-@@ -614,24 +615,24 @@
-     <string name="transfer_type_download">Download</string>
-     <string name="transfer_type_restore">Restore</string>
-     <string name="transfer_type_upload">Upload</string>
--    <string name="transfers">Transfers</string>
-+    <string name="transfers">Uploads</string>
-     <string name="transfers_cancel">Cancel all</string>
--    <string name="transfers_cancel_transfers">Cancel all transfers?</string>
-+    <string name="transfers_cancel_transfers">Cancel all uploads?</string>
-     <string name="transfers_clear_finished">Clear finished</string>
--    <string name="transfers_clear_finished_transfers">Clear finished transfers?</string>
-+    <string name="transfers_clear_finished_transfers">Clear finished uploads?</string>
-     <string name="transfers_completed_canceled_entries_removed">Completed and canceled entries are removed from this list. Your files are not affected.</string>
-     <string name="transfers_failed">Failed</string>
-     <string name="transfers_failed_downloads">Failed downloads</string>
--    <string name="transfers_failed_transfers">Failed transfers</string>
-+    <string name="transfers_failed_transfers">Failed uploads</string>
-     <string name="transfers_failed_uploads">Failed uploads</string>
--    <string name="transfers_no_transfers">No transfers</string>
-+    <string name="transfers_no_transfers">No uploads</string>
-     <string name="transfers_pause">Pause all</string>
-     <string name="transfers_queued_running_paused_failed">Queued, running, paused and failed transfers are canceled. Files already uploaded stay in Telegram.</string>
-     <string name="transfers_resume">Resume all</string>
-     <string name="transfers_section_active">Active</string>
-     <string name="transfers_section_finished">Finished</string>
-     <string name="transfers_section_paused">Paused</string>
--    <string name="transfers_uploads_downloads_appear_here">Uploads and downloads appear here.</string>
-+    <string name="transfers_uploads_downloads_appear_here">Your uploads appear here.</string>
- 
-     <!-- Drives and channels -->
-     <string name="channels_channel_container">channel-container</string>
-@@ -669,7 +670,7 @@
-     <string name="settings_section_about_title">About</string>
-     <string name="settings_section_account_subtitle">Drives, index, log out</string>
-     <string name="settings_section_account_title">Account</string>
--    <string name="settings_section_advanced_subtitle">Proxy, transfers, debugging</string>
-+    <string name="settings_section_advanced_subtitle">Proxy, uploads, debugging</string>
-     <string name="settings_section_advanced_title">Advanced</string>
-     <string name="settings_section_appearance_subtitle">Theme, grid, layout</string>
-     <string name="settings_section_appearance_title">Appearance</string>
-@@ -721,7 +722,7 @@
-     <string name="settings_group_schedule">Schedule</string>
-     <string name="settings_group_rules">Rules</string>
-     <string name="settings_group_network">Network</string>
--    <string name="settings_group_transfers">Transfers</string>
-+    <string name="settings_group_transfers">Uploads</string>
-     <string name="settings_group_debugging">Debugging</string>
-     <string name="settings_backup_interval">Backup interval</string>
-     <string name="settings_folder_unreadable">That folder cannot be read directly</string>
-@@ -737,6 +738,17 @@
-     <string name="settings_start_with_computer_summary">Opens in the tray so backups keep running</string>
- 
-     <!-- Settings: storage -->
-+    <string name="settings_auto_download">Auto-download when opening</string>
-+    <string name="settings_auto_download_wifi_only">Auto-download on Wi-Fi only</string>
-+    <string-array name="auto_download_limit_labels">
-+        <item>Off</item>
-+        <item>5 MB</item>
-+        <item>10 MB</item>
-+        <item>25 MB</item>
-+        <item>50 MB</item>
-+        <item>100 MB</item>
-+        <item>No limit</item>
-+    </string-array>
-     <string name="settings_auto_clear_trash">Auto-clear trash</string>
-     <string name="settings_cache_current_size">Currently %1$s</string>
-     <string name="settings_cache_limit">Cache limit</string>
-@@ -860,8 +872,8 @@
-     <string name="settings_proxy">Proxy</string>
-     <string name="settings_proxy_subtitle">Reach Telegram where it is blocked</string>
-     <string name="settings_retry_attempts">Retry attempts</string>
--    <string name="settings_transfers_wi_fi_only">Transfer on Wi-Fi only</string>
--    <string name="settings_transfers_wi_fi_only_summary">Applies to all uploads, downloads and backups</string>
-+    <string name="settings_transfers_wi_fi_only">Download on Wi-Fi only</string>
-+    <string name="settings_transfers_wi_fi_only_summary">Applies to downloads, uploads and backups</string>
- 
-     <!-- Exclusions -->
-     <string name="exclusions_change_file">Change file</string>
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
 index 9aa147c..210877a 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
@@ -3957,7 +4578,7 @@ index bc7bc2c..d156962 100644
          } else {
              files { gallery = true }
          }
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
 new file mode 100644
 index 0000000..839b7e9
 --- /dev/null
@@ -3999,7 +4620,7 @@ index 0000000..839b7e9
 +    }
 +    queued
 +}
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
 new file mode 100644
 index 0000000..44dc918
 --- /dev/null
@@ -4542,7 +5163,7 @@ index d2464da..a392ccc 100644
                  Text(
                      text = Formatters.duration(duration),
                      style = MaterialTheme.typography.labelSmall,
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
 new file mode 100644
 index 0000000..bff1d0b
 --- /dev/null
@@ -4600,7 +5221,7 @@ index 0000000..bff1d0b
 +        }.getOrNull()
 +    }
 +}
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
 new file mode 100644
 index 0000000..3ef160f
 --- /dev/null
@@ -6113,12 +6734,12 @@ index 9d020f7..b133f24 100644
 +}
 +
  private val AVATAR_SIZE = 32.dp
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
-index 0000000..ddf983d
+index 0000000..3db93e9
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,641 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import androidx.compose.foundation.background
@@ -6132,18 +6753,25 @@ index 0000000..ddf983d
 +import androidx.compose.foundation.layout.fillMaxSize
 +import androidx.compose.foundation.layout.fillMaxWidth
 +import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
 +import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
 +import androidx.compose.foundation.rememberScrollState
 +import androidx.compose.foundation.shape.RoundedCornerShape
 +import androidx.compose.foundation.verticalScroll
-+import androidx.compose.material3.AlertDialog
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Close
 +import androidx.compose.material3.Button
 +import androidx.compose.material3.CircularProgressIndicator
 +import androidx.compose.material3.FilterChip
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
 +import androidx.compose.material3.LinearProgressIndicator
 +import androidx.compose.material3.MaterialTheme
 +import androidx.compose.material3.OutlinedButton
 +import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Surface
 +import androidx.compose.material3.Text
 +import androidx.compose.material3.TextButton
 +import androidx.compose.runtime.Composable
@@ -6156,15 +6784,20 @@ index 0000000..ddf983d
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.draw.clip
 +import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.layout.ContentScale
 +import androidx.compose.ui.text.font.FontWeight
 +import androidx.compose.ui.text.style.TextOverflow
 +import androidx.compose.ui.unit.dp
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++import coil3.compose.AsyncImage
 +import com.drdisagree.teledrive.core.files.AppStoragePaths
 +import com.drdisagree.teledrive.core.files.DownloadWriter
 +import com.drdisagree.teledrive.core.media.ThumbnailStore
 +import com.drdisagree.teledrive.domain.repository.FileRepository
 +import com.drdisagree.teledrive.domain.repository.TransferRepository
 +import com.drdisagree.teledrive.presentation.common.Formatters
++import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoExtractor
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoPreview
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoSniffer
 +import com.drdisagree.teledrive.presentation.platform.SniffedVideoStream
@@ -6185,11 +6818,13 @@ index 0000000..ddf983d
 +    val scope = rememberCoroutineScope()
 +    val videoPreview = LocalRemoteVideoPreview.current
 +    val videoSniffer = LocalRemoteVideoSniffer.current
++    val videoExtractor = LocalRemoteVideoExtractor.current
 +    val thumbnailStore = koinInject<ThumbnailStore>()
 +
 +    var url by remember { mutableStateOf("") }
 +    var fileName by remember { mutableStateOf("") }
 +    var checking by remember { mutableStateOf(false) }
++    var checkingStatus by remember { mutableStateOf("Checking video stream...") }
 +    var inspection by remember { mutableStateOf<RemoteUrlInspection.Ready?>(null) }
 +    var selectedQuality by remember { mutableStateOf<RemoteQualityOption?>(null) }
 +    var showSniffer by remember { mutableStateOf(false) }
@@ -6203,15 +6838,65 @@ index 0000000..ddf983d
 +
 +    val busy = checking || progress != null
 +
-+    fun inspectTarget(targetUrl: String, headers: Map<String, String> = emptyMap()) {
++    fun looksDirectMedia(u: String): Boolean {
++        val clean = u.substringBefore('?').substringBefore('#').lowercase()
++        return clean.endsWith(".mp4") || clean.endsWith(".mkv") || clean.endsWith(".webm") ||
++            clean.endsWith(".mov") || clean.endsWith(".m3u8") || clean.endsWith(".ts")
++    }
++
++    fun inspectTarget(
++        targetUrl: String,
++        headers: Map<String, String> = emptyMap(),
++        preferredTitle: String? = null,
++        skipYtDlp: Boolean = false
++    ) {
 +        if (targetUrl.isBlank()) return
 +        checking = true
++        checkingStatus = "Extracting video & qualities..."
 +        error = null
 +        inspection = null
 +        selectedQuality = null
 +        showPlayer = false
 +        activeJob = scope.launch {
-+            when (val res = RemoteUrlUploader.inspectUrl(targetUrl, fileName, headers)) {
++            val cleanUrl = targetUrl.trim()
++            val explicitName = fileName.trim().takeIf { it.isNotEmpty() }
++                ?: preferredTitle?.trim()?.takeIf { it.isNotEmpty() }
++
++            // Layer 1: Built-in yt-dlp extractor for webpage URLs
++            if (!skipYtDlp && videoExtractor != null && !looksDirectMedia(cleanUrl)) {
++                val extracted = runCatching { videoExtractor(cleanUrl) }.getOrNull()
++                if (extracted != null && extracted.qualities.isNotEmpty()) {
++                    val bestTitle = explicitName
++                        ?: extracted.title?.takeIf { it.isNotBlank() }
++                        ?: RemoteUrlUploader.deriveTitleFromUrlSlug(cleanUrl)
++                        ?: "video_${System.currentTimeMillis()}"
++                    val first = extracted.qualities.first()
++                    val formattedName = RemoteUrlUploader.formatVideoTitleAsFileName(
++                        bestTitle,
++                        if (first.isHls) "ts" else "mp4"
++                    )
++                    inspection = RemoteUrlInspection.Ready(
++                        originalUrl = cleanUrl,
++                        resolvedUrl = first.url,
++                        fileName = formattedName,
++                        contentType = if (first.isHls) "application/x-mpegURL" else "video/mp4",
++                        sizeBytes = null,
++                        isHls = first.isHls,
++                        qualities = extracted.qualities
++                    )
++                    selectedQuality = first
++                    if (fileName.isBlank()) fileName = formattedName
++                    showSniffer = false
++                    showPlayer = true
++                    checking = false
++                    activeJob = null
++                    return@launch
++                }
++            }
++
++            // Layer 2: Direct stream / HTML inspector
++            checkingStatus = "Checking direct video stream..."
++            when (val res = RemoteUrlUploader.inspectUrl(cleanUrl, explicitName, headers)) {
 +                is RemoteUrlInspection.Ready -> {
 +                    inspection = res
 +                    selectedQuality = res.qualities.firstOrNull()
@@ -6220,8 +6905,18 @@ index 0000000..ddf983d
 +                    showPlayer = true
 +                }
 +                is RemoteUrlInspection.NeedsBrowserSniff -> {
++                    if (fileName.isBlank() && !res.pageTitle.isNullOrBlank()) {
++                        fileName = RemoteUrlUploader.formatVideoTitleAsFileName(res.pageTitle, "mp4")
++                    }
 +                    snifferUrl = res.pageUrl
-+                    error = res.reason
++                    sniffedStreams = emptyList()
++                    if (videoSniffer != null) {
++                        // Automatically open Chrome-mode Browser Sniffer (Layer 3)
++                        showSniffer = true
++                        error = null
++                    } else {
++                        error = res.reason
++                    }
 +                }
 +                is RemoteUrlInspection.Error -> {
 +                    error = res.message
@@ -6232,376 +6927,466 @@ index 0000000..ddf983d
 +        }
 +    }
 +
-+    AlertDialog(
++    Dialog(
 +        onDismissRequest = {
 +            if (!busy) {
 +                activeJob?.cancel()
 +                onDismiss()
 +            }
 +        },
-+        title = { Text("Fetch Video from URL") },
-+        text = {
++        properties = DialogProperties(usePlatformDefaultWidth = false)
++    ) {
++        Surface(
++            shape = RoundedCornerShape(22.dp),
++            color = MaterialTheme.colorScheme.surfaceContainerHigh,
++            tonalElevation = 6.dp,
++            modifier = Modifier
++                .fillMaxWidth(0.95f)
++                .heightIn(max = 760.dp)
++        ) {
 +            Column(
 +                modifier = Modifier
 +                    .fillMaxWidth()
-+                    .verticalScroll(rememberScrollState()),
++                    .padding(16.dp),
 +                verticalArrangement = Arrangement.spacedBy(10.dp)
 +            ) {
-+                Text(
-+                    text = "Paste a video link (MP4 or page URL). Select quality, preview live, then Save to phone or Upload.",
-+                    style = MaterialTheme.typography.bodySmall,
-+                    color = MaterialTheme.colorScheme.onSurfaceVariant
-+                )
-+
-+                OutlinedTextField(
-+                    value = url,
-+                    onValueChange = {
-+                        url = it
-+                        inspection = null
-+                        selectedQuality = null
-+                        showPlayer = false
-+                        showSniffer = false
-+                        sniffedStreams = emptyList()
-+                        error = null
-+                    },
-+                    label = { Text("Video URL") },
-+                    placeholder = { Text("https://example.com/video") },
-+                    singleLine = true,
-+                    enabled = !busy,
-+                    modifier = Modifier.fillMaxWidth()
-+                )
-+
-+                OutlinedTextField(
-+                    value = fileName,
-+                    onValueChange = { fileName = it },
-+                    label = { Text("File name (optional)") },
-+                    placeholder = { Text("Auto-detect from link") },
-+                    singleLine = true,
-+                    enabled = !busy,
-+                    modifier = Modifier.fillMaxWidth()
-+                )
-+
-+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                    Button(
-+                        enabled = url.isNotBlank() && !busy,
-+                        onClick = { inspectTarget(url.trim()) },
-+                        modifier = Modifier.weight(1f)
-+                    ) {
-+                        Text(if (checking) "Checking..." else "Check")
-+                    }
-+                    if (videoSniffer != null && url.isNotBlank() && !busy) {
-+                        OutlinedButton(
-+                            onClick = {
-+                                snifferUrl = url.trim()
-+                                sniffedStreams = emptyList()
-+                                showSniffer = true
-+                                error = null
-+                            }
-+                        ) {
-+                            Text("Browser")
-+                        }
-+                    }
-+                }
-+
-+                if (checking) {
-+                    Row(
-+                        verticalAlignment = Alignment.CenterVertically,
-+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-+                    ) {
-+                        CircularProgressIndicator(modifier = Modifier.padding(2.dp))
-+                        Text("Checking video stream...", style = MaterialTheme.typography.bodySmall)
-+                    }
-+                }
-+
-+                if (showSniffer && videoSniffer != null && snifferUrl != null) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
 +                    Text(
-+                        text = if (sniffedStreams.isEmpty()) {
-+                            "Tap Play inside the page below to detect video qualities:"
-+                        } else {
-+                            "Detected ${sniffedStreams.size} video stream(s). Tap the button below to pick quality:"
-+                        },
-+                        style = MaterialTheme.typography.labelSmall,
-+                        color = MaterialTheme.colorScheme.primary
++                        text = "Fetch Video from URL",
++                        style = MaterialTheme.typography.titleLarge,
++                        fontWeight = FontWeight.SemiBold
 +                    )
-+                    Box(
-+                        modifier = Modifier
-+                            .fillMaxWidth()
-+                            .height(300.dp)
-+                            .clip(RoundedCornerShape(12.dp))
-+                            .background(Color.Black)
-+                    ) {
-+                        videoSniffer(snifferUrl!!, Modifier.fillMaxSize()) { found ->
-+                            if (sniffedStreams.none { it.url == found.url }) {
-+                                sniffedStreams = sniffedStreams + found
-+                            }
-+                        }
-+                        if (sniffedStreams.isNotEmpty()) {
-+                            Button(
-+                                onClick = {
-+                                    val hlsMaster = sniffedStreams.firstOrNull { it.isHls }
-+                                    if (hlsMaster != null) {
-+                                        inspectTarget(hlsMaster.url, hlsMaster.headers)
-+                                    } else if (sniffedStreams.size == 1) {
-+                                        val s = sniffedStreams.first()
-+                                        inspectTarget(s.url, s.headers)
-+                                    } else {
-+                                        val qualities = sniffedStreams.mapIndexed { idx, s ->
-+                                            RemoteQualityOption(
-+                                                label = s.label ?: "Stream ${idx + 1}",
-+                                                url = s.url,
-+                                                isHls = s.isHls,
-+                                                headers = s.headers
-+                                            )
-+                                        }
-+                                        val first = qualities.first()
-+                                        inspection = RemoteUrlInspection.Ready(
-+                                            originalUrl = snifferUrl ?: first.url,
-+                                            resolvedUrl = first.url,
-+                                            fileName = fileName.ifBlank { "video_${System.currentTimeMillis()}.mp4" },
-+                                            contentType = "video/mp4",
-+                                            sizeBytes = null,
-+                                            isHls = first.isHls,
-+                                            qualities = qualities
-+                                        )
-+                                        selectedQuality = first
-+                                        showSniffer = false
-+                                        showPlayer = true
-+                                    }
-+                                },
-+                                modifier = Modifier
-+                                    .align(Alignment.BottomCenter)
-+                                    .padding(10.dp)
-+                            ) {
-+                                Text(
-+                                    if (sniffedStreams.size == 1) "1 video found · Show Qualities"
-+                                    else "${sniffedStreams.size} videos found · Show Qualities"
-+                                )
-+                            }
-+                        }
-+                    }
-+                }
-+
-+                inspection?.let { info ->
-+                    val current = selectedQuality ?: info.qualities.first()
-+                    Column(
-+                        modifier = Modifier
-+                            .fillMaxWidth()
-+                            .clip(RoundedCornerShape(12.dp))
-+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-+                            .padding(10.dp),
-+                        verticalArrangement = Arrangement.spacedBy(6.dp)
-+                    ) {
-+                        Text(
-+                            text = fileName.ifBlank { info.fileName },
-+                            style = MaterialTheme.typography.bodyMedium,
-+                            fontWeight = FontWeight.SemiBold,
-+                            maxLines = 2,
-+                            overflow = TextOverflow.Ellipsis
-+                        )
-+                        Text(
-+                            text = buildString {
-+                                append(if (current.isHls) "HLS Video" else "Video")
-+                                info.sizeBytes?.let {
-+                                    append(" · ")
-+                                    append(Formatters.bytes(it))
-+                                }
-+                            },
-+                            style = MaterialTheme.typography.labelSmall,
-+                            color = MaterialTheme.colorScheme.onSurfaceVariant
-+                        )
-+
-+                        if (info.qualities.size > 1) {
-+                            Row(
-+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-+                            ) {
-+                                info.qualities.forEach { q ->
-+                                    FilterChip(
-+                                        selected = q.url == current.url,
-+                                        onClick = {
-+                                            selectedQuality = q
-+                                            showPlayer = true
-+                                        },
-+                                        label = { Text(q.label) }
-+                                    )
-+                                }
-+                            }
-+                        }
-+
-+                        if (videoPreview != null) {
-+                            Box(
-+                                modifier = Modifier
-+                                    .fillMaxWidth()
-+                                    .aspectRatio(16f / 9f)
-+                                    .clip(RoundedCornerShape(10.dp))
-+                                    .background(Color.Black),
-+                                contentAlignment = Alignment.Center
-+                            ) {
-+                                if (showPlayer) {
-+                                    videoPreview(
-+                                        current.url,
-+                                        fileName.ifBlank { info.fileName },
-+                                        current.headers,
-+                                        Modifier.fillMaxSize()
-+                                    ) { bytes ->
-+                                        customThumbBytes = bytes
-+                                    }
-+                                } else {
-+                                    Text(
-+                                        text = "Tap to play preview",
-+                                        color = Color.White,
-+                                        modifier = Modifier.clickable { showPlayer = true }
-+                                    )
-+                                }
-+                            }
-+                            if (customThumbBytes != null) {
-+                                Text(
-+                                    text = "Custom thumbnail captured — will be used on Upload",
-+                                    style = MaterialTheme.typography.labelSmall,
-+                                    color = MaterialTheme.colorScheme.primary
-+                                )
++                    IconButton(
++                        onClick = {
++                            activeJob?.cancel()
++                            if (progress != null) {
++                                progress = null
++                                activeJob = null
 +                            } else {
-+                                Text(
-+                                    text = "Tip: Tap the camera icon on the player to set the current frame as thumbnail.",
-+                                    style = MaterialTheme.typography.labelSmall,
-+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-+                                )
++                                onDismiss()
 +                            }
 +                        }
++                    ) {
++                        Icon(Icons.Filled.Close, contentDescription = "Close")
 +                    }
 +                }
 +
-+                progress?.let { p ->
-+                    val frac = p.totalBytes?.takeIf { it > 0L }?.let {
-+                        (p.downloadedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f)
-+                    }
-+                    if (frac != null) {
-+                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-+                    } else {
-+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-+                    }
++                Column(
++                    modifier = Modifier
++                        .weight(1f, fill = false)
++                        .fillMaxWidth()
++                        .verticalScroll(rememberScrollState()),
++                    verticalArrangement = Arrangement.spacedBy(10.dp)
++                ) {
 +                    Text(
-+                        text = buildString {
-+                            append(p.statusText)
-+                            append(" · ")
-+                            append(Formatters.bytes(p.downloadedBytes))
-+                            p.totalBytes?.let {
-+                                append(" / ")
-+                                append(Formatters.bytes(it))
-+                            }
-+                        },
++                        text = "Paste any video link or webpage URL. Select quality, preview live, capture a thumbnail frame, then Save or Upload.",
 +                        style = MaterialTheme.typography.bodySmall,
 +                        color = MaterialTheme.colorScheme.onSurfaceVariant
 +                    )
++
++                    OutlinedTextField(
++                        value = url,
++                        onValueChange = {
++                            url = it
++                            inspection = null
++                            selectedQuality = null
++                            showPlayer = false
++                            showSniffer = false
++                            sniffedStreams = emptyList()
++                            customThumbBytes = null
++                            error = null
++                        },
++                        label = { Text("Video URL") },
++                        placeholder = { Text("https://example.com/video") },
++                        singleLine = true,
++                        enabled = !busy,
++                        modifier = Modifier.fillMaxWidth()
++                    )
++
++                    OutlinedTextField(
++                        value = fileName,
++                        onValueChange = { fileName = it },
++                        label = { Text("File name (optional)") },
++                        placeholder = { Text("Auto-detect from video title") },
++                        singleLine = true,
++                        enabled = !busy,
++                        modifier = Modifier.fillMaxWidth()
++                    )
++
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Button(
++                            enabled = url.isNotBlank() && !busy,
++                            onClick = { inspectTarget(url.trim()) },
++                            modifier = Modifier.weight(1f)
++                        ) {
++                            Text(if (checking) "Checking..." else "Check")
++                        }
++                        if (videoSniffer != null && url.isNotBlank() && !busy) {
++                            OutlinedButton(
++                                onClick = {
++                                    snifferUrl = url.trim()
++                                    sniffedStreams = emptyList()
++                                    showSniffer = true
++                                    error = null
++                                }
++                            ) {
++                                Text("Browser")
++                            }
++                        }
++                    }
++
++                    if (checking) {
++                        Row(
++                            verticalAlignment = Alignment.CenterVertically,
++                            horizontalArrangement = Arrangement.spacedBy(10.dp)
++                        ) {
++                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
++                            Text(checkingStatus, style = MaterialTheme.typography.bodySmall)
++                        }
++                    }
++
++                    if (showSniffer && videoSniffer != null && snifferUrl != null) {
++                        Text(
++                            text = if (sniffedStreams.isEmpty()) {
++                                "Tap Play inside the page below to detect video qualities:"
++                            } else {
++                                "Detected ${sniffedStreams.size} video stream(s). Tap the button below to load player:"
++                            },
++                            style = MaterialTheme.typography.labelSmall,
++                            color = MaterialTheme.colorScheme.primary
++                        )
++                        Box(
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .height(340.dp)
++                                .clip(RoundedCornerShape(12.dp))
++                                .background(Color.Black)
++                        ) {
++                            videoSniffer(snifferUrl!!, Modifier.fillMaxSize()) { found ->
++                                if (fileName.isBlank() && !found.pageTitle.isNullOrBlank()) {
++                                    fileName = RemoteUrlUploader.formatVideoTitleAsFileName(found.pageTitle, "mp4")
++                                }
++                                if (sniffedStreams.none { it.url == found.url }) {
++                                    sniffedStreams = sniffedStreams + found
++                                }
++                            }
++                            if (sniffedStreams.isNotEmpty()) {
++                                Button(
++                                    onClick = {
++                                        val bestTitle = fileName.trim().takeIf { it.isNotEmpty() }
++                                            ?: sniffedStreams.firstNotNullOfOrNull { it.pageTitle }
++                                            ?: snifferUrl?.let { RemoteUrlUploader.deriveTitleFromUrlSlug(it) }
++                                        val hlsMaster = sniffedStreams.firstOrNull { it.isHls }
++                                        if (hlsMaster != null) {
++                                            inspectTarget(hlsMaster.url, hlsMaster.headers, bestTitle, skipYtDlp = true)
++                                        } else if (sniffedStreams.size == 1) {
++                                            val s = sniffedStreams.first()
++                                            inspectTarget(s.url, s.headers, bestTitle, skipYtDlp = true)
++                                        } else {
++                                            val qualities = sniffedStreams.mapIndexed { idx, s ->
++                                                RemoteQualityOption(
++                                                    label = s.label ?: "Stream ${idx + 1}",
++                                                    url = s.url,
++                                                    isHls = s.isHls,
++                                                    headers = s.headers
++                                                )
++                                            }
++                                            val first = qualities.first()
++                                            val resolvedName = RemoteUrlUploader.formatVideoTitleAsFileName(
++                                                bestTitle ?: "video_${System.currentTimeMillis()}",
++                                                if (first.isHls) "ts" else "mp4"
++                                            )
++                                            if (fileName.isBlank()) fileName = resolvedName
++                                            inspection = RemoteUrlInspection.Ready(
++                                                originalUrl = snifferUrl ?: first.url,
++                                                resolvedUrl = first.url,
++                                                fileName = resolvedName,
++                                                contentType = if (first.isHls) "application/x-mpegURL" else "video/mp4",
++                                                sizeBytes = null,
++                                                isHls = first.isHls,
++                                                qualities = qualities
++                                            )
++                                            selectedQuality = first
++                                            showSniffer = false
++                                            showPlayer = true
++                                        }
++                                    },
++                                    modifier = Modifier
++                                        .align(Alignment.BottomCenter)
++                                        .padding(10.dp)
++                                ) {
++                                    Text(
++                                        if (sniffedStreams.size == 1) "1 video found · Show Qualities"
++                                        else "${sniffedStreams.size} videos found · Show Qualities"
++                                    )
++                                }
++                            }
++                        }
++                    }
++
++                    inspection?.let { info ->
++                        val current = selectedQuality ?: info.qualities.first()
++                        Column(
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .clip(RoundedCornerShape(14.dp))
++                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
++                                .padding(10.dp),
++                            verticalArrangement = Arrangement.spacedBy(8.dp)
++                        ) {
++                            Text(
++                                text = fileName.ifBlank { info.fileName },
++                                style = MaterialTheme.typography.bodyMedium,
++                                fontWeight = FontWeight.SemiBold,
++                                maxLines = 2,
++                                overflow = TextOverflow.Ellipsis
++                            )
++                            Text(
++                                text = buildString {
++                                    append(if (current.isHls) "HLS Video" else "Video")
++                                    info.sizeBytes?.let {
++                                        append(" · ")
++                                        append(Formatters.bytes(it))
++                                    }
++                                },
++                                style = MaterialTheme.typography.labelSmall,
++                                color = MaterialTheme.colorScheme.onSurfaceVariant
++                            )
++
++                            if (info.qualities.size > 1) {
++                                Row(
++                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
++                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
++                                ) {
++                                    info.qualities.forEach { q ->
++                                        FilterChip(
++                                            selected = q.url == current.url,
++                                            onClick = {
++                                                selectedQuality = q
++                                                showPlayer = true
++                                            },
++                                            label = { Text(q.label) }
++                                        )
++                                    }
++                                }
++                            }
++
++                            if (videoPreview != null) {
++                                Box(
++                                    modifier = Modifier
++                                        .fillMaxWidth()
++                                        .aspectRatio(16f / 9f)
++                                        .clip(RoundedCornerShape(12.dp))
++                                        .background(Color.Black),
++                                    contentAlignment = Alignment.Center
++                                ) {
++                                    if (showPlayer) {
++                                        videoPreview(
++                                            current.url,
++                                            fileName.ifBlank { info.fileName },
++                                            current.headers,
++                                            Modifier.fillMaxSize()
++                                        ) { bytes ->
++                                            customThumbBytes = bytes
++                                        }
++                                    } else {
++                                        Text(
++                                            text = "Tap to play preview",
++                                            color = Color.White,
++                                            modifier = Modifier.clickable { showPlayer = true }
++                                        )
++                                    }
++                                }
++
++                                val captured = customThumbBytes
++                                if (captured != null) {
++                                    Row(
++                                        modifier = Modifier
++                                            .fillMaxWidth()
++                                            .clip(RoundedCornerShape(10.dp))
++                                            .background(MaterialTheme.colorScheme.surfaceContainer)
++                                            .padding(8.dp),
++                                        verticalAlignment = Alignment.CenterVertically,
++                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
++                                    ) {
++                                        AsyncImage(
++                                            model = captured,
++                                            contentDescription = "Captured thumbnail",
++                                            contentScale = ContentScale.Crop,
++                                            modifier = Modifier
++                                                .width(84.dp)
++                                                .height(48.dp)
++                                                .clip(RoundedCornerShape(6.dp))
++                                                .background(Color.Black)
++                                        )
++                                        Column(modifier = Modifier.weight(1f)) {
++                                            Text(
++                                                text = "Selected Thumbnail",
++                                                style = MaterialTheme.typography.labelMedium,
++                                                fontWeight = FontWeight.SemiBold,
++                                                color = MaterialTheme.colorScheme.primary
++                                            )
++                                            Text(
++                                                text = "Will be applied on Upload",
++                                                style = MaterialTheme.typography.labelSmall,
++                                                color = MaterialTheme.colorScheme.onSurfaceVariant
++                                            )
++                                        }
++                                        TextButton(onClick = { customThumbBytes = null }) {
++                                            Text("Clear")
++                                        }
++                                    }
++                                } else {
++                                    Text(
++                                        text = "Tip: Tap the camera icon on the player to capture any frame as thumbnail.",
++                                        style = MaterialTheme.typography.labelSmall,
++                                        color = MaterialTheme.colorScheme.onSurfaceVariant
++                                    )
++                                }
++                            }
++                        }
++                    }
++
++                    progress?.let { p ->
++                        val frac = p.totalBytes?.takeIf { it > 0L }?.let {
++                            (p.downloadedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f)
++                        }
++                        if (frac != null) {
++                            LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
++                        } else {
++                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
++                        }
++                        Text(
++                            text = buildString {
++                                append(p.statusText)
++                                append(" · ")
++                                append(Formatters.bytes(p.downloadedBytes))
++                                p.totalBytes?.let {
++                                    append(" / ")
++                                    append(Formatters.bytes(it))
++                                }
++                            },
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant
++                        )
++                    }
++
++                    error?.let { msg ->
++                        Text(
++                            text = msg,
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.error
++                        )
++                    }
 +                }
 +
-+                error?.let { msg ->
-+                    Text(
-+                        text = msg,
-+                        style = MaterialTheme.typography.bodySmall,
-+                        color = MaterialTheme.colorScheme.error
-+                    )
-+                }
-+            }
-+        },
-+        dismissButton = {
-+            TextButton(
-+                onClick = {
-+                    activeJob?.cancel()
-+                    if (progress != null) {
-+                        progress = null
-+                        activeJob = null
-+                    } else {
-+                        onDismiss()
-+                    }
-+                }
-+            ) {
-+                Text(if (progress != null) "Stop" else "Close")
-+            }
-+        },
-+        confirmButton = {
-+            val ready = inspection
-+            val chosen = selectedQuality ?: ready?.qualities?.firstOrNull()
-+            if (ready != null && chosen != null && progress == null) {
-+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                    OutlinedButton(
-+                        enabled = !busy,
++                // Bottom action row
++                val ready = inspection
++                val chosen = selectedQuality ?: ready?.qualities?.firstOrNull()
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.End,
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
++                    TextButton(
 +                        onClick = {
-+                            error = null
-+                            showPlayer = false
-+                            progress = RemoteUrlProgress(0L, ready.sizeBytes, "Saving to phone")
-+                            activeJob = scope.launch {
-+                                when (
-+                                    val res = RemoteUrlUploader.downloadToPhone(
-+                                        option = chosen,
-+                                        customFileName = fileName,
-+                                        storagePaths = storagePaths,
-+                                        downloadWriter = downloadWriter,
-+                                        onProgress = { progress = it }
-+                                    )
-+                                ) {
-+                                    is RemoteUrlResult.SavedToPhone -> {
-+                                        progress = null
-+                                        onSavedToPhone(res.fileName)
-+                                    }
-+                                    is RemoteUrlResult.Error -> {
-+                                        progress = null
-+                                        error = res.message
-+                                    }
-+                                    else -> progress = null
-+                                }
++                            activeJob?.cancel()
++                            if (progress != null) {
++                                progress = null
 +                                activeJob = null
++                            } else {
++                                onDismiss()
 +                            }
 +                        }
 +                    ) {
-+                        Text("Save to phone")
++                        Text(if (progress != null) "Stop" else "Close")
 +                    }
-+                    Button(
-+                        enabled = !busy,
-+                        onClick = {
-+                            error = null
-+                            showPlayer = false
-+                            progress = RemoteUrlProgress(0L, ready.sizeBytes, "Downloading video")
-+                            activeJob = scope.launch {
-+                                when (
-+                                    val res = RemoteUrlUploader.downloadAndQueue(
-+                                        option = chosen,
-+                                        customFileName = fileName,
-+                                        storagePaths = storagePaths,
-+                                        fileRepository = fileRepository,
-+                                        transferRepository = transferRepository,
-+                                        onProgress = { progress = it },
-+                                        thumbnailStore = thumbnailStore,
-+                                        customThumbnailBytes = customThumbBytes
-+                                    )
-+                                ) {
-+                                    is RemoteUrlResult.Queued -> {
-+                                        progress = null
-+                                        onQueued(res.fileName)
++                    if (ready != null && chosen != null && progress == null) {
++                        OutlinedButton(
++                            enabled = !busy,
++                            onClick = {
++                                error = null
++                                showPlayer = false
++                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Saving to phone")
++                                activeJob = scope.launch {
++                                    when (
++                                        val res = RemoteUrlUploader.downloadToPhone(
++                                            option = chosen,
++                                            customFileName = fileName,
++                                            storagePaths = storagePaths,
++                                            downloadWriter = downloadWriter,
++                                            onProgress = { progress = it }
++                                        )
++                                    ) {
++                                        is RemoteUrlResult.SavedToPhone -> {
++                                            progress = null
++                                            onSavedToPhone(res.fileName)
++                                        }
++                                        is RemoteUrlResult.Error -> {
++                                            progress = null
++                                            error = res.message
++                                        }
++                                        else -> progress = null
 +                                    }
-+                                    is RemoteUrlResult.Error -> {
-+                                        progress = null
-+                                        error = res.message
-+                                    }
-+                                    else -> progress = null
++                                    activeJob = null
 +                                }
-+                                activeJob = null
-+                            }
++                            },
++                            modifier = Modifier.padding(start = 6.dp)
++                        ) {
++                            Text("Save to phone")
 +                        }
-+                    ) {
-+                        Text("Upload")
++                        Button(
++                            enabled = !busy,
++                            onClick = {
++                                error = null
++                                showPlayer = false
++                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Downloading video")
++                                activeJob = scope.launch {
++                                    when (
++                                        val res = RemoteUrlUploader.downloadAndQueue(
++                                            option = chosen,
++                                            customFileName = fileName,
++                                            storagePaths = storagePaths,
++                                            fileRepository = fileRepository,
++                                            transferRepository = transferRepository,
++                                            onProgress = { progress = it },
++                                            thumbnailStore = thumbnailStore,
++                                            customThumbnailBytes = customThumbBytes
++                                        )
++                                    ) {
++                                        is RemoteUrlResult.Queued -> {
++                                            progress = null
++                                            onQueued(res.fileName)
++                                        }
++                                        is RemoteUrlResult.Error -> {
++                                            progress = null
++                                            error = res.message
++                                        }
++                                        else -> progress = null
++                                    }
++                                    activeJob = null
++                                }
++                            },
++                            modifier = Modifier.padding(start = 8.dp)
++                        ) {
++                            Text("Upload")
++                        }
 +                    }
 +                }
 +            }
 +        }
-+    )
++    }
 +}
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..c5126c2
+index 0000000..7488124
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,782 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import com.drdisagree.teledrive.core.common.AppResult
@@ -6651,7 +7436,8 @@ index 0000000..c5126c2
 +
 +    data class NeedsBrowserSniff(
 +        val pageUrl: String,
-+        val reason: String
++        val reason: String,
++        val pageTitle: String? = null
 +    ) : RemoteUrlInspection
 +
 +    data class Error(val message: String) : RemoteUrlInspection
@@ -6723,7 +7509,7 @@ index 0000000..c5126c2
 +                    )
 +                }
 +
-+                // If server returned a webpage HTML, try lightweight video extraction first, else ask WebView sniffer
++                // If server returned a webpage HTML, extract page title + video stream, else fall back to Browser sniffer
 +                if (contentType == "text/html") {
 +                    val htmlConn = if (conn.requestMethod == "HEAD") {
 +                        conn.disconnect()
@@ -6734,13 +7520,22 @@ index 0000000..c5126c2
 +                    } finally {
 +                        runCatching { htmlConn.disconnect() }
 +                    }
++                    val pageTitle = extractTitleFromHtml(resolvedUrl, html)
++                    val preferredName = customFileName?.trim()?.takeIf { it.isNotEmpty() } ?: pageTitle
 +                    val extracted = extractVideoFromHtml(resolvedUrl, html)
-+                    if (extracted != null) {
-+                        return@withContext inspectUrl(extracted, customFileName)
++                    if (extracted != null && !isImageExtension(extracted)) {
++                        val subHeaders = requestHeaders.toMutableMap().apply {
++                            putIfAbsent("Referer", resolvedUrl)
++                        }
++                        val subResult = inspectUrl(extracted, preferredName, subHeaders)
++                        if (subResult is RemoteUrlInspection.Ready) {
++                            return@withContext subResult
++                        }
 +                    }
 +                    return@withContext RemoteUrlInspection.NeedsBrowserSniff(
 +                        pageUrl = resolvedUrl,
-+                        reason = "This page loads video with JavaScript. Tap 'Find in browser' to capture all video qualities."
++                        reason = "Loading page in built-in browser to detect video streams...",
++                        pageTitle = pageTitle
 +                    )
 +                }
 +
@@ -7259,24 +8054,95 @@ index 0000000..c5126c2
 +            lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp")
 +    }
 +
++    fun formatVideoTitleAsFileName(title: String, defaultExt: String = "mp4"): String {
++        val decoded = decodeHtmlEntities(title)
++            .replace(Regex("[\\p{Cntrl}]"), " ")
++            .replace(Regex("[\\\\/:*?\"<>|]"), " ")
++            .replace(Regex("\\s+"), " ")
++            .trim()
++            .trimStart('.')
++            .replace("..", "_")
++            .take(140)
++            .trim()
++        if (decoded.isBlank()) return "video_${System.currentTimeMillis()}.$defaultExt"
++        val lower = decoded.lowercase()
++        return when {
++            lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
++                lower.endsWith(".mov") || lower.endsWith(".ts") -> decoded
++            lower.endsWith(".m3u8") -> decoded.dropLast(5) + ".ts"
++            else -> "$decoded.$defaultExt"
++        }
++    }
++
++    fun deriveTitleFromUrlSlug(url: String): String? {
++        val path = runCatching { URI(url).path }.getOrNull() ?: return null
++        val segments = path.split('/').filter { it.isNotBlank() }
++        val candidate = segments.lastOrNull { seg ->
++            val low = seg.lowercase()
++            low.length >= 6 &&
++                !low.matches(Regex("^\\d+$")) &&
++                !low.endsWith(".mp4") && !low.endsWith(".m3u8") &&
++                !low.endsWith(".html") && !low.endsWith(".php") &&
++                low !in setOf("video", "videos", "watch", "embed", "player", "stream")
++        } ?: return null
++        val decoded = runCatching { URLDecoder.decode(candidate, "UTF-8") }.getOrDefault(candidate)
++        return decoded
++            .replace('-', ' ')
++            .replace('_', ' ')
++            .replace(Regex("\\s+"), " ")
++            .trim()
++            .split(' ')
++            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
++            .takeIf { it.length >= 4 }
++    }
++
++    private fun extractTitleFromHtml(baseUrl: String, html: String): String? {
++        val patterns = listOf(
++            Regex("<meta[^>]+property=[\"']og:title[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:title[\"']", RegexOption.IGNORE_CASE),
++            Regex("<meta[^>]+name=[\"']twitter:title[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<title[^>]*>([^<]+)</title>", RegexOption.IGNORE_CASE)
++        )
++        for (rx in patterns) {
++            val match = rx.find(html)?.groupValues?.getOrNull(1)?.trim()
++            if (!match.isNullOrBlank()) {
++                val cleaned = decodeHtmlEntities(match)
++                    .substringBefore(" | ")
++                    .substringBefore(" - ")
++                    .trim()
++                if (cleaned.length >= 3) return cleaned
++            }
++        }
++        return deriveTitleFromUrlSlug(baseUrl)
++    }
++
++    private fun decodeHtmlEntities(input: String): String {
++        return input
++            .replace("&amp;", "&")
++            .replace("&quot;", "\"")
++            .replace("&#39;", "'")
++            .replace("&apos;", "'")
++            .replace("&lt;", "<")
++            .replace("&gt;", ">")
++            .replace("&nbsp;", " ")
++    }
++
 +    private fun deriveVideoFileName(
 +        custom: String?,
 +        url: String,
 +        contentDisposition: String?,
 +        defaultExt: String
 +    ): String {
-+        val raw = custom?.trim()?.takeIf { it.isNotEmpty() }
-+            ?: parseContentDisposition(contentDisposition)
++        val customClean = custom?.trim()?.takeIf { it.isNotEmpty() }
++        if (customClean != null) return formatVideoTitleAsFileName(customClean, defaultExt)
++        val raw = parseContentDisposition(contentDisposition)
++            ?: deriveTitleFromUrlSlug(url)
 +            ?: runCatching { URI(url).path }.getOrNull()
 +                ?.substringAfterLast('/')
 +                ?.takeIf { it.isNotBlank() && it != "/" }
 +                ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
 +            ?: "video_${System.currentTimeMillis()}.$defaultExt"
-+        val cleaned = raw.replace(Regex("""[\/:*?"<>|]"""), "_").trim().trimStart('.').take(160)
-+        return if (cleaned.isBlank()) "video_${System.currentTimeMillis()}.$defaultExt"
-+        else if (cleaned.endsWith(".m3u8", true)) cleaned.dropLast(5) + ".ts"
-+        else if (!cleaned.contains('.')) "$cleaned.$defaultExt"
-+        else cleaned
++        return formatVideoTitleAsFileName(raw, defaultExt)
 +    }
 +
 +    private fun parseContentDisposition(header: String?): String? {
@@ -7365,10 +8231,20 @@ index f44f5a7..8849d82 100644
                      text = pluralStringResource(Res.plurals.file_count, totalFiles, totalFiles),
                      style = MaterialTheme.typography.bodyMedium,
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/AppNavHost.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/AppNavHost.kt
-index a0eff87..5d77175 100644
+index a0eff87..7a0a4a1 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/AppNavHost.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/navigation/AppNavHost.kt
-@@ -34,6 +34,7 @@ import com.drdisagree.teledrive.presentation.settings.SettingsSectionScreen
+@@ -4,6 +4,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.Composable
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.pager.HorizontalPager
++import androidx.compose.foundation.pager.PagerState
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalLayoutDirection
+ import androidx.compose.ui.unit.LayoutDirection
+@@ -34,6 +37,7 @@ import com.drdisagree.teledrive.presentation.settings.SettingsSectionScreen
  import com.drdisagree.teledrive.presentation.settings.SettingsSectionType
  import com.drdisagree.teledrive.presentation.transfers.TransfersScreen
  import com.drdisagree.teledrive.presentation.trash.TrashScreen
@@ -7376,21 +8252,145 @@ index a0eff87..5d77175 100644
  import com.drdisagree.teledrive.presentation.navigation.components.UnderBottomBar
  
  @Composable
-@@ -106,12 +107,7 @@ fun AppNavHost(
-                     onOpenChannels = { navController.navigateOnce(Route.Channels) },
-                     onOpenCollection = { navController.navigateOnce(Route.Collection(it.name)) },
-                     onOpenAllFiles = {
+@@ -42,7 +46,8 @@ fun AppNavHost(
+     startDestination: Route,
+     tabSwitch: TabSwitch,
+     modifier: Modifier = Modifier,
+-    verticalTabMotion: Boolean = false
++    verticalTabMotion: Boolean = false,
++    topLevelPagerState: PagerState? = null
+ ) {
+     val currentEntry by navController.currentBackStackEntryAsState()
+     LaunchedEffect(currentEntry) { tabSwitch.end() }
+@@ -96,35 +101,99 @@ fun AppNavHost(
+         }
+         composable<Route.Home> {
+             UnderBottomBar {
+-                HomeScreen(
+-                    onOpenFile = { id, sequence ->
+-                        navController.navigateOnce(sequence.routeFor(id))
+-                    },
+-                    onOpenFolder = { navController.navigateOnce(Route.Files(it)) },
+-                    onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
+-                    onOpenTrash = { navController.navigateOnce(Route.Trash) },
+-                    onOpenChannels = { navController.navigateOnce(Route.Channels) },
+-                    onOpenCollection = { navController.navigateOnce(Route.Collection(it.name)) },
+-                    onOpenAllFiles = {
 -                        navigateTopLevel(
 -                            navController,
 -                            tabSwitch,
 -                            TopLevelDestination.HOME.ordinal,
 -                            TopLevelDestination.FILES
 -                        )
-+                        navController.navigateOnce(Route.Files())
-                     },
-                     onOpenCategory = { navController.navigateOnce(Route.Search(it.name)) },
-                     onOpenBackupSettings = {
-@@ -161,6 +157,18 @@ fun AppNavHost(
+-                    },
+-                    onOpenCategory = { navController.navigateOnce(Route.Search(it.name)) },
+-                    onOpenBackupSettings = {
+-                        navController.navigateOnce(
+-                            Route.SettingsSection(SettingsSectionType.BACKUP.name)
+-                        )
+-                    },
+-                    onOpenSecuritySettings = {
+-                        navController.navigateOnce(
+-                            Route.SettingsSection(SettingsSectionType.SECURITY.name)
+-                        )
++                if (topLevelPagerState != null) {
++                    val unfiledAlbumName = stringResource(Res.string.album_not_in_folder)
++                    val favoritesAlbumName = stringResource(Res.string.collection_favorites_title)
++                    HorizontalPager(
++                        state = topLevelPagerState,
++                        beyondViewportPageCount = 1,
++                        modifier = Modifier.fillMaxSize()
++                    ) { page ->
++                        when (page) {
++                            0 -> HomeScreen(
++                                onOpenFile = { id, sequence ->
++                                    navController.navigateOnce(sequence.routeFor(id))
++                                },
++                                onOpenFolder = { navController.navigateOnce(Route.Files(it)) },
++                                onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
++                                onOpenTrash = { navController.navigateOnce(Route.Trash) },
++                                onOpenChannels = { navController.navigateOnce(Route.Channels) },
++                                onOpenCollection = { navController.navigateOnce(Route.Collection(it.name)) },
++                                onOpenAllFiles = { navController.navigateOnce(Route.Files()) },
++                                onOpenCategory = { navController.navigateOnce(Route.Search(it.name)) },
++                                onOpenBackupSettings = {
++                                    navController.navigateOnce(
++                                        Route.SettingsSection(SettingsSectionType.BACKUP.name)
++                                    )
++                                },
++                                onOpenSecuritySettings = {
++                                    navController.navigateOnce(
++                                        Route.SettingsSection(SettingsSectionType.SECURITY.name)
++                                    )
++                                }
++                            )
++                            1 -> VideosScreen(
++                                onOpenFile = { id, sequence ->
++                                    navController.navigateOnce(sequence.routeFor(id))
++                                },
++                                onSearchVideos = {
++                                    navController.navigateOnce(Route.Search(category = "VIDEO"))
++                                }
++                            )
++                            2 -> GalleryScreen(
++                                onOpenFile = { id, sequence ->
++                                    navController.navigateOnce(sequence.routeFor(id))
++                                },
++                                onOpenAlbum = { album ->
++                                    navController.navigateOnce(
++                                        Route.GalleryAlbum(
++                                            folderId = album.folderId,
++                                            title = if (album.favorites) favoritesAlbumName else album.name ?: unfiledAlbumName,
++                                            favorites = album.favorites
++                                        )
++                                    )
++                                },
++                                onOpenFolder = { folderId, fileId ->
++                                    navController.navigateOnce(Route.Files(folderId, fileId))
++                                },
++                                onSearchPhotos = {
++                                    navController.navigateOnce(Route.Search(category = "IMAGE"))
++                                }
++                            )
++                            else -> SettingsScreen(
++                                onBack = null,
++                                onOpenSection = { section ->
++                                    navController.navigateOnce(Route.SettingsSection(section.name))
++                                }
++                            )
++                        }
+                     }
+-                )
++                } else {
++                    HomeScreen(
++                        onOpenFile = { id, sequence ->
++                            navController.navigateOnce(sequence.routeFor(id))
++                        },
++                        onOpenFolder = { navController.navigateOnce(Route.Files(it)) },
++                        onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
++                        onOpenTrash = { navController.navigateOnce(Route.Trash) },
++                        onOpenChannels = { navController.navigateOnce(Route.Channels) },
++                        onOpenCollection = { navController.navigateOnce(Route.Collection(it.name)) },
++                        onOpenAllFiles = {
++                            navController.navigateOnce(Route.Files())
++                        },
++                        onOpenCategory = { navController.navigateOnce(Route.Search(it.name)) },
++                        onOpenBackupSettings = {
++                            navController.navigateOnce(
++                                Route.SettingsSection(SettingsSectionType.BACKUP.name)
++                            )
++                        },
++                        onOpenSecuritySettings = {
++                            navController.navigateOnce(
++                                Route.SettingsSection(SettingsSectionType.SECURITY.name)
++                            )
++                        }
++                    )
++                }
+             }
+         }
+         composable<Route.Files> { entry ->
+@@ -161,6 +230,18 @@ fun AppNavHost(
                  )
              }
          }
@@ -7409,7 +8409,7 @@ index a0eff87..5d77175 100644
          composable<Route.Gallery> {
              UnderBottomBar {
                  val unfiledAlbumName = stringResource(Res.string.album_not_in_folder)
-@@ -180,6 +188,9 @@ fun AppNavHost(
+@@ -180,6 +261,9 @@ fun AppNavHost(
                      },
                      onOpenFolder = { folderId, fileId ->
                          navController.navigateOnce(Route.Files(folderId, fileId))
@@ -7532,7 +8532,7 @@ index ddf2881..64d46d4 100644
      val wifiOnly: Boolean = false,
      val finishing: Boolean = false
  )
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt
 new file mode 100644
 index 0000000..22fd2a7
 --- /dev/null
@@ -7573,7 +8573,39 @@ index 0d87251..cfd82bd 100644
  }
  
  val LocalMultiFilePicker = staticCompositionLocalOf<MultiFilePicker> {
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
+new file mode 100644
+index 0000000..cea2a03
+--- /dev/null
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
+@@ -0,0 +1,6 @@
++package com.drdisagree.teledrive.presentation.platform
++
++import androidx.compose.runtime.staticCompositionLocalOf
++
++/** Triggers a crisp, short tactile tick (Vibrator EFFECT_TICK on Android). */
++val LocalHapticTick = staticCompositionLocalOf<() -> Unit> { {} }
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt
+new file mode 100644
+index 0000000..28f351b
+--- /dev/null
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt
+@@ -0,0 +1,14 @@
++package com.drdisagree.teledrive.presentation.platform
++
++import androidx.compose.runtime.staticCompositionLocalOf
++import com.drdisagree.teledrive.presentation.home.RemoteQualityOption
++
++data class ExtractedVideoResult(
++    val title: String?,
++    val qualities: List<RemoteQualityOption>,
++    val thumbnailUrl: String? = null
++)
++
++typealias RemoteVideoExtractor = suspend (url: String) -> ExtractedVideoResult?
++
++val LocalRemoteVideoExtractor = staticCompositionLocalOf<RemoteVideoExtractor?> { null }
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
 new file mode 100644
 index 0000000..9e593eb
 --- /dev/null
@@ -7594,12 +8626,12 @@ index 0000000..9e593eb
 +) -> Unit
 +
 +val LocalRemoteVideoPreview = staticCompositionLocalOf<RemoteVideoPreviewComposable?> { null }
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..e0a7cbc
+index 0000000..61472c4
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,22 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import androidx.compose.runtime.Composable
@@ -7611,7 +8643,8 @@ index 0000000..e0a7cbc
 +    val isHls: Boolean,
 +    val mimeHint: String? = null,
 +    val headers: Map<String, String> = emptyMap(),
-+    val label: String? = null
++    val label: String? = null,
++    val pageTitle: String? = null
 +)
 +
 +typealias RemoteVideoSnifferComposable = @Composable (
@@ -7673,7 +8706,7 @@ index 6c857ca..992fc12 100644
                  .distinctUntilChanged()
                  .flatMapLatest { (latest, incoming) ->
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
-index 7c3c6e2..b889884 100644
+index 7c3c6e2..89a6dd0 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 @@ -2,8 +2,11 @@ package com.drdisagree.teledrive.presentation.scaffold
@@ -7688,7 +8721,7 @@ index 7c3c6e2..b889884 100644
  import androidx.compose.foundation.layout.Arrangement
  import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.Row
-@@ -16,20 +19,31 @@ import androidx.compose.foundation.shape.CircleShape
+@@ -16,49 +19,152 @@ import androidx.compose.foundation.shape.CircleShape
  import androidx.compose.material3.MaterialTheme
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.getValue
@@ -7702,12 +8735,10 @@ index 7c3c6e2..b889884 100644
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.graphics.luminance
-+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 +import androidx.compose.ui.input.pointer.pointerInput
  import androidx.compose.ui.layout.onGloballyPositioned
  import androidx.compose.ui.layout.positionInParent
  import androidx.compose.ui.platform.LocalDensity
-+import androidx.compose.ui.platform.LocalHapticFeedback
 +import androidx.compose.ui.unit.Dp
  import androidx.compose.ui.unit.dp
 +import com.drdisagree.teledrive.presentation.DpRect
@@ -7716,32 +8747,60 @@ index 7c3c6e2..b889884 100644
  import com.drdisagree.teledrive.presentation.components.glass.liquidGlass
  import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
 -import com.drdisagree.teledrive.presentation.DpRect
++import com.drdisagree.teledrive.presentation.platform.LocalHapticTick
  
 -/** A single pill slides between items instead of each item drawing its own indicator. */
-+/** A single liquid pill slides smoothly between items on tap OR continuous finger drag. */
++/**
++ * A single liquid pill slides smoothly between items on tap, continuous finger drag,
++ * OR 1:1 live synchronization with the screen's HorizontalPager swipe offset.
++ */
  @Composable
  internal fun FloatingNavigationBar(
      backdrop: GlassBackdrop?,
-@@ -39,26 +53,92 @@ internal fun FloatingNavigationBar(
-     onSlotMeasured: (Int, DpRect) -> Unit
+     selectedIndex: Int,
+     onNavigate: (TopLevelDestination) -> Unit,
+     slots: Map<Int, DpRect>,
+-    onSlotMeasured: (Int, DpRect) -> Unit
++    onSlotMeasured: (Int, DpRect) -> Unit,
++    pagerPosition: Float? = null
  ) {
      val entries = TopLevelDestination.entries
 +    val isDarkBar = MaterialTheme.colorScheme.background.luminance() < 0.5f
  
      val density = LocalDensity.current
-+    val haptic = LocalHapticFeedback.current
++    val hapticTick = LocalHapticTick.current
 +    val latestSlots by rememberUpdatedState(slots)
 +    val latestSelected by rememberUpdatedState(selectedIndex)
 +    val latestNavigate by rememberUpdatedState(onNavigate)
++    val latestHaptic by rememberUpdatedState(hapticTick)
 +
 +    var dragPillLeft by remember { mutableStateOf<Dp?>(null) }
 +    val isDragging = dragPillLeft != null
      val selectedSlot = slots[selectedIndex]
  
-+    val targetPillX = dragPillLeft ?: selectedSlot?.left ?: 0.dp
-     val pillX by animateDpAsState(
+-    val pillX by animateDpAsState(
 -        targetValue = selectedSlot?.left ?: 0.dp,
 -        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
++    // Live 1:1 interpolation from HorizontalPager offset when user is swiping the screen
++    val pagerLiveRect: Pair<Dp, Dp>? = if (!isDragging && pagerPosition != null && slots.isNotEmpty()) {
++        val clamped = pagerPosition.coerceIn(0f, (entries.size - 1).toFloat())
++        val lo = clamped.toInt().coerceIn(0, entries.lastIndex)
++        val hi = (lo + 1).coerceAtMost(entries.lastIndex)
++        val frac = (clamped - lo).coerceIn(0f, 1f)
++        val slotA = slots[lo]
++        val slotB = slots[hi] ?: slotA
++        if (slotA != null && slotB != null) {
++            val liveLeft = slotA.left + (slotB.left - slotA.left) * frac
++            val liveWidth = slotA.width + (slotB.width - slotA.width) * frac
++            liveLeft to liveWidth
++        } else null
++    } else null
++
++    val isPagerSwiping = pagerPosition != null && kotlin.math.abs(pagerPosition - selectedIndex.toFloat()) > 0.005f
++    val targetPillX = dragPillLeft ?: pagerLiveRect?.first ?: selectedSlot?.left ?: 0.dp
++    val targetPillW = pagerLiveRect?.second ?: selectedSlot?.width ?: 0.dp
++
++    val animatedPillX by animateDpAsState(
 +        targetValue = targetPillX,
 +        animationSpec = if (isDragging) {
 +            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessHigh)
@@ -7750,19 +8809,25 @@ index 7c3c6e2..b889884 100644
 +        },
          label = "pillX"
      )
-     val pillWidth by animateDpAsState(
-         targetValue = selectedSlot?.width ?: 0.dp,
+-    val pillWidth by animateDpAsState(
+-        targetValue = selectedSlot?.width ?: 0.dp,
 -        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
++    val animatedPillWidth by animateDpAsState(
++        targetValue = targetPillW,
 +        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
          label = "pillWidth"
      )
++    // Follow finger 1:1 during screen swipe with zero lag; spring smoothly on tap/settle
++    val pillX = if (isPagerSwiping && !isDragging) targetPillX else animatedPillX
++    val pillWidth = if (isPagerSwiping && !isDragging) targetPillW else animatedPillWidth
++
 +    val pillScaleX by animateFloatAsState(
-+        targetValue = if (isDragging) 1.07f else 1f,
++        targetValue = if (isDragging || isPagerSwiping) 1.06f else 1f,
 +        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
 +        label = "pillScaleX"
 +    )
 +    val pillScaleY by animateFloatAsState(
-+        targetValue = if (isDragging) 1.04f else 1f,
++        targetValue = if (isDragging || isPagerSwiping) 1.03f else 1f,
 +        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
 +        label = "pillScaleY"
 +    )
@@ -7810,7 +8875,7 @@ index 7c3c6e2..b889884 100644
 +
 +                            if (hovered != null && hovered != lastTriggered && hovered in entries.indices) {
 +                                lastTriggered = hovered
-+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
++                                latestHaptic()
 +                                latestNavigate(entries[hovered])
 +                            }
 +                        }
@@ -7819,7 +8884,7 @@ index 7c3c6e2..b889884 100644
              contentAlignment = AbsoluteAlignment.CenterLeft
          ) {
              if (selectedSlot != null) {
-@@ -67,6 +147,10 @@ internal fun FloatingNavigationBar(
+@@ -67,6 +173,10 @@ internal fun FloatingNavigationBar(
                          .absoluteOffset(x = pillX)
                          .width(pillWidth)
                          .height(PILL_HEIGHT)
@@ -7830,7 +8895,7 @@ index 7c3c6e2..b889884 100644
                          .then(
                              if (backdrop != null) {
                                  Modifier.liquidGlass(
-@@ -74,10 +158,29 @@ internal fun FloatingNavigationBar(
+@@ -74,10 +184,29 @@ internal fun FloatingNavigationBar(
                                      GlassStyles.indicator(MaterialTheme.colorScheme.secondaryContainer)
                                  )
                              } else {
@@ -7864,13 +8929,20 @@ index 7c3c6e2..b889884 100644
                              }
                          )
                  )
-@@ -92,13 +195,15 @@ internal fun FloatingNavigationBar(
+@@ -91,14 +220,21 @@ internal fun FloatingNavigationBar(
+                     NavigationPillItem(
                          destination = destination,
                          selected = index == selectedIndex,
-                         onClick = { if (index != selectedIndex) onNavigate(destination) },
+-                        onClick = { if (index != selectedIndex) onNavigate(destination) },
 -                        modifier = Modifier.onGloballyPositioned { coordinates ->
 -                            val left = with(density) {
 -                                coordinates.positionInParent().x.toDp()
++                        onClick = {
++                            if (index != selectedIndex) {
++                                hapticTick()
++                                onNavigate(destination)
++                            }
++                        },
 +                        modifier = Modifier
 +                            .weight(1f)
 +                            .onGloballyPositioned { coordinates ->
@@ -7886,7 +8958,7 @@ index 7c3c6e2..b889884 100644
                      )
                  }
              }
-@@ -106,6 +211,6 @@ internal fun FloatingNavigationBar(
+@@ -106,6 +242,6 @@ internal fun FloatingNavigationBar(
      }
  }
  
@@ -7896,75 +8968,99 @@ index 7c3c6e2..b889884 100644
 +private val PILL_HEIGHT = 54.dp
  private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
-index 85ed611..7ff9c73 100644
+index 85ed611..d79951f 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
 @@ -12,6 +12,10 @@ import androidx.compose.animation.slideInHorizontally
  import androidx.compose.animation.slideInVertically
  import androidx.compose.animation.slideOutHorizontally
  import androidx.compose.animation.slideOutVertically
-+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-+import androidx.compose.runtime.rememberUpdatedState
-+import androidx.compose.ui.input.pointer.pointerInput
-+import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.foundation.pager.rememberPagerState
++import androidx.compose.runtime.rememberCoroutineScope
++import com.drdisagree.teledrive.presentation.platform.LocalHapticTick
++import kotlinx.coroutines.launch
  import androidx.compose.foundation.background
  import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.Row
-@@ -196,12 +200,54 @@ internal fun MainScaffold(
+@@ -192,6 +196,19 @@ internal fun MainScaffold(
+         ) {
+             val navBackdrop = if (LocalLiquidGlass.current) rememberGlassBackdrop() else null
+             val filesFab = remember { FilesFabState() }
++            val pagerState = rememberPagerState(
++                initialPage = 0,
++                pageCount = { TopLevelDestination.entries.size }
++            )
++            val pagerScope = rememberCoroutineScope()
++            val hapticTick = LocalHapticTick.current
++            var lastSettledPage by remember { mutableIntStateOf(0) }
++            LaunchedEffect(pagerState.settledPage) {
++                if (pagerState.settledPage != lastSettledPage) {
++                    lastSettledPage = pagerState.settledPage
++                    hapticTick()
++                }
++            }
+             CompositionLocalProvider(
                  LocalBottomBarHeight provides if (showRail) 0.dp else BottomBarHeight,
                  LocalFilesFab provides filesFab
-             ) {
-+                val swipeDensity = LocalDensity.current
-+                val currentTabIndex = TopLevelDestination.entries.indexOfFirst { destination ->
-+                    currentDestination.belongsTo(destination, useRail)
-+                }
-+                val latestTabIndex by rememberUpdatedState(currentTabIndex)
-+                val swipeModifier = if (!useRail && isTopLevel && currentTabIndex >= 0) {
-+                    Modifier.pointerInput(Unit) {
-+                        val thresholdPx = with(swipeDensity) { 64.dp.toPx() }
-+                        var totalDrag = 0f
-+                        var swiped = false
-+                        detectHorizontalDragGestures(
-+                            onDragStart = {
-+                                totalDrag = 0f
-+                                swiped = false
-+                            },
-+                            onDragEnd = {
-+                                totalDrag = 0f
-+                                swiped = false
-+                            },
-+                            onDragCancel = {
-+                                totalDrag = 0f
-+                                swiped = false
-+                            },
-+                            onHorizontalDrag = { _, dragAmount ->
-+                                if (swiped) return@detectHorizontalDragGestures
-+                                totalDrag += dragAmount
-+                                val idx = latestTabIndex
-+                                val entries = TopLevelDestination.entries
-+                                if (totalDrag <= -thresholdPx && idx in 0 until entries.lastIndex) {
-+                                    swiped = true
-+                                    navigateTopLevel(navController, tabSwitch, idx, entries[idx + 1])
-+                                } else if (totalDrag >= thresholdPx && idx > 0) {
-+                                    swiped = true
-+                                    navigateTopLevel(navController, tabSwitch, idx, entries[idx - 1])
+@@ -213,18 +230,23 @@ internal fun MainScaffold(
+                             }
+                         )
+                         .glassSource(navBackdrop),
+-                    verticalTabMotion = useRail
++                    verticalTabMotion = useRail,
++                    topLevelPagerState = if (!useRail) pagerState else null
+                 )
+             }
+             if (!useRail) {
+                 var navSlots by remember { mutableStateOf(emptyMap<Int, DpRect>()) }
+-                val topLevelIndex = TopLevelDestination.entries.indexOfFirst { destination ->
+-                    currentDestination.belongsTo(destination, useRail)
+-                }
+-                var selectedNavIndex by remember { mutableIntStateOf(0) }
+-                LaunchedEffect(topLevelIndex) {
+-                    if (topLevelIndex >= 0) selectedNavIndex = topLevelIndex
++                val onHomePager = currentDestination?.hasRoute(Route.Home::class) == true
++                val selectedNavIndex = when {
++                    onHomePager -> pagerState.currentPage
++                    currentDestination?.hasRoute(Route.GalleryAlbum::class) == true -> TopLevelDestination.GALLERY.ordinal
++                    else -> TopLevelDestination.entries.indexOfFirst { destination ->
++                        currentDestination.belongsTo(destination, useRail)
++                    }.coerceAtLeast(0)
+                 }
++                val livePagerPos = if (onHomePager) {
++                    pagerState.currentPage + pagerState.currentPageOffsetFraction
++                } else null
+                 androidx.compose.animation.AnimatedVisibility(
+                     visible = isTopLevel,
+                     enter = slideInVertically(barSlideSpec()) { height -> height } +
+@@ -236,13 +258,24 @@ internal fun MainScaffold(
+                     FloatingNavigationBar(
+                         backdrop = navBackdrop,
+                         selectedIndex = selectedNavIndex,
+-                        onNavigate = {
+-                            navigateTopLevel(navController, tabSwitch, selectedNavIndex, it)
++                        onNavigate = { target ->
++                            val targetIdx = target.ordinal
++                            if (onHomePager) {
++                                pagerScope.launch {
++                                    pagerState.animateScrollToPage(targetIdx)
++                                }
++                            } else {
++                                navController.popBackStack(Route.Home, inclusive = false)
++                                pagerScope.launch {
++                                    pagerState.scrollToPage(targetIdx)
 +                                }
 +                            }
-+                        )
-+                    }
-+                } else {
-+                    Modifier
-+                }
-                 AppNavHost(
-                     navController = navController,
-                     startDestination = startDestination,
-                     tabSwitch = tabSwitch,
-                     modifier = Modifier
-                         .fillMaxSize()
-+                        .then(swipeModifier)
-                         .then(
-                             if (showRail) {
-                                 Modifier.consumeWindowInsets(
+                         },
+                         slots = navSlots,
+                         onSlotMeasured = { index, slot ->
+                             if (navSlots[index] != slot) navSlots = navSlots + (index to slot)
+-                        }
++                        },
++                        pagerPosition = livePagerPos
+                     )
+                 }
+             }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
 index 7dd3be2..607d883 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
@@ -8778,7 +9874,7 @@ index 2dfad09..968ce36 100644
                  itemsIndexed(
                      state.rows,
                      key = { _, row -> row.key }
-diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
+diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 new file mode 100644
 index 0000000..1e2ec10
 --- /dev/null
