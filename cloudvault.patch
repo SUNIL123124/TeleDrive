@@ -4584,7 +4584,7 @@ index 06e66b7..a8be346 100644
  
      fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-index 9d020f7..d5de08a 100644
+index 9d020f7..b133f24 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 @@ -21,12 +21,39 @@ import androidx.compose.foundation.layout.padding
@@ -4810,7 +4810,7 @@ index 9d020f7..d5de08a 100644
                      }
                  }
                  if (pendingSync.visible) {
-@@ -300,120 +316,90 @@ fun HomeScreen(
+@@ -300,119 +316,89 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -4860,7 +4860,8 @@ index 9d020f7..d5de08a 100644
 +                        )
 +                    }
 +                }
-+                item(key = "transfer-banner") {
++                if (state.activeTransferCount > 0) {
++                    item(key = "transfer-banner") {
                          Column(Modifier.animateItem()) {
 -                            SectionHeader(
 -                                title = stringResource(Res.string.home_section_favorites),
@@ -4896,9 +4897,7 @@ index 9d020f7..d5de08a 100644
                          }
                      }
                  }
--                if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
-+                if (state.totalFiles == 0 && !state.rebuilding && state.favoriteFolders.isEmpty()) {
-+                    if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
+                 if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
                      item(key = "recent") {
                          Column(Modifier.animateItem()) {
 -                            SectionHeader(stringResource(Res.string.home_section_recent))
@@ -4996,11 +4995,9 @@ index 9d020f7..d5de08a 100644
 -                        }
 -                    }
 -                }
--                if (state.totalFiles == 0 && !state.rebuilding && state.favoriteFolders.isEmpty()) {
-+                if (state.activeTransferCount > 0) {
+                 if (state.totalFiles == 0 && !state.rebuilding && state.favoriteFolders.isEmpty()) {
                      item(key = "empty") {
                          Column(Modifier.animateItem()) {
-                             EmptyState(
 @@ -426,23 +412,347 @@ fun HomeScreen(
                          }
                      }
@@ -7711,7 +7708,7 @@ index 2dfad09..968ce36 100644
                      key = { _, row -> row.key }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 new file mode 100644
-index 0000000..4c4fbb0
+index 0000000..595c432
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 @@ -0,0 +1,611 @@
@@ -7784,7 +7781,7 @@ index 0000000..4c4fbb0
 +import com.drdisagree.teledrive.core.media.ThumbnailStore
 +import com.drdisagree.teledrive.domain.model.DriveFile
 +import com.drdisagree.teledrive.domain.model.FileCategory
-+import com.drdisagree.teledrive.domain.model.FileParts
++import com.drdisagree.teledrive.core.transfer.FileParts
 +import com.drdisagree.teledrive.domain.model.FileQuerySpec
 +import com.drdisagree.teledrive.domain.model.FileSortField
 +import com.drdisagree.teledrive.domain.model.SortDirection
