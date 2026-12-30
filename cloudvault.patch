@@ -1,17 +1,19 @@
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..0223ba5
+index 0000000..7371e6e
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,8 @@
-+# CloudVault v5.0.1
+@@ -0,0 +1,10 @@
++# CloudVault v5.0.2
 +
 +## Highlights
-+- **Fixed White-Screen Freeze on Quality Detection**: Resolved the loop where tapping detected streams re-routed obfuscated HLS URLs back into the WebView sniffer. Detected streams now parse `#EXTM3U` / `#EXT-X-STREAM-INF` playlists directly without re-entering WebView.
-+- **9xBuddy-Style Clean Result Card**: Replaced the visible embedded browser box with a clean 16:9 video result card featuring the webpage thumbnail, centered Play button, editable file name, and selectable quality chips.
-+- **Hidden Background Sniffer**: WebView stream detection now runs silently in the background with a 9-second timeout and an optional `"Open page"` manual fallback only if automatic detection cannot trigger playback.
-+- **Direct Main CloudVault ExoPlayer**: Tapping Play on the result card opens the full CloudVault ExoPlayer directly with an in-player quality selector (preserving playback position), camera frame capture for custom thumbnails, and landscape rotation toggle.
-+- **Automatic Official Thumbnail Fallback**: Uploading a fetched video automatically attaches the detected webpage thumbnail (`og:image` / `twitter:image` / `<video poster>`) if you do not manually capture a frame.
++- **Fixed Screen Rotation Crash/Reset in Player**: Fixed `MainScaffold` switching to `NavigationRail` when a phone rotates to landscape (`>= 600dp` width with compact height), which previously tore down `HorizontalPager` and closed the open dialog/player back to the Home screen.
++- **Fixed Black Thumbnail Preview Card**: Remote thumbnails are now fetched as bytes using the page's real headers (`Referer`/`User-Agent`/`Cookie`) so the actual video thumbnail displays cleanly on the result card.
++- **9xBuddy-Style Vertical Quality List & Real File Sizes**: Qualities now stack vertically (highest resolution at top, lowest at bottom) with detected format badges (`HLS`, `MP4`, `WEBM`, `MKV`, `MOV`) and real file sizes on the right (exact `Content-Length` for direct streams; real `#EXTINF` duration x `AVERAGE-BANDWIDTH`/`BANDWIDTH` for HLS).
++- **Dynamic Player Quality Badge (`4K` / `2K` / `HD` / `HQ`)**: Live resolution badge in the fullscreen player top bar (`4K` for 2160p+, `2K` for 1440p, `HD` for 720p/1080p, `HQ` for 480p and below).
++- **Cleaner Card UI**: Simplified the play caption to `"Tap to play"` directly beneath the Play button and removed the redundant `"Auto thumbnail ready..."` footer line.
++- **Smooth Soft Liquid Pill Haptics**: Added a 95ms cooldown, `vibrator.cancel()`, and gentle low-amplitude pulse so fast or repeated slides never stack into a harsh buzz.
++- **1-Tap In-App CloudVault Updater (Settings → About)**: Pointed `UpdateChecker` to `SUNIL123124/TeleDrive` GitHub Releases with direct in-app APK download progress and automatic Android Package Installer launch.
 diff --git a/android/build.gradle.kts b/android/build.gradle.kts
 index cc0ac61..6796066 100644
 --- a/android/build.gradle.kts
@@ -49,14 +51,15 @@ index 0f21f30..7e4e2aa 100644
 +-dontwarn com.fasterxml.jackson.**
 +-dontwarn org.apache.commons.**
 diff --git a/android/src/main/AndroidManifest.xml b/android/src/main/AndroidManifest.xml
-index a78c520..f529f62 100644
+index a78c520..1412f23 100644
 --- a/android/src/main/AndroidManifest.xml
 +++ b/android/src/main/AndroidManifest.xml
-@@ -6,10 +6,10 @@
+@@ -6,10 +6,11 @@
      <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
      <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
      <uses-permission android:name="android.permission.WAKE_LOCK" />
 +    <uses-permission android:name="android.permission.VIBRATE" />
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
      <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -64,7 +67,7 @@ index a78c520..f529f62 100644
      <uses-permission android:name="android.permission.USE_BIOMETRIC" />
      <uses-permission
          android:name="android.permission.READ_EXTERNAL_STORAGE"
-@@ -40,6 +40,7 @@
+@@ -40,6 +41,7 @@
      <application
          android:name=".TeleDriveApplication"
          android:allowBackup="false"
@@ -367,25 +370,149 @@ index a408c0f..79ebaf3 100644
                      }
              }
          }
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt
+new file mode 100644
+index 0000000..2e129fb
+--- /dev/null
++++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt
+@@ -0,0 +1,108 @@
++package com.drdisagree.teledrive.presentation.platform
++
++import android.content.Context
++import android.content.Intent
++import android.net.Uri
++import android.os.Build
++import android.provider.Settings
++import androidx.core.content.FileProvider
++import java.io.File
++import java.io.FileOutputStream
++import java.net.HttpURLConnection
++import java.net.URL
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++
++object AndroidAppUpdateInstaller {
++
++    suspend fun downloadAndInstall(
++        context: Context,
++        apkUrl: String,
++        version: String,
++        onProgress: (Float) -> Unit
++    ): Result<Unit> = withContext(Dispatchers.IO) {
++        runCatching {
++            val safeVer = version.replace(Regex("[^A-Za-z0-9._-]"), "_")
++            val targetFile = File(context.cacheDir, "cloudvault-update-$safeVer.apk")
++            if (targetFile.exists()) targetFile.delete()
++
++            val conn = openRedirectedGet(apkUrl)
++            try {
++                val total = conn.contentLengthLong
++                val buf = ByteArray(32 * 1024)
++                var downloaded = 0L
++                conn.inputStream.use { input ->
++                    FileOutputStream(targetFile).use { out ->
++                        while (true) {
++                            val read = input.read(buf)
++                            if (read == -1) break
++                            out.write(buf, 0, read)
++                            downloaded += read
++                            if (total > 0L) {
++                                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
++                            }
++                        }
++                    }
++                }
++            } finally {
++                runCatching { conn.disconnect() }
++            }
++
++            if (!targetFile.exists() || targetFile.length() < 1024L) {
++                error("Downloaded APK file is incomplete")
++            }
++
++            withContext(Dispatchers.Main) {
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
++                    !context.packageManager.canRequestPackageInstalls()
++                ) {
++                    val permIntent = Intent(
++                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
++                        Uri.parse("package:${context.packageName}")
++                    ).apply {
++                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                    }
++                    context.startActivity(permIntent)
++                    error("Please allow 'Install unknown apps' for CloudVault, then tap Download again.")
++                }
++
++                val contentUri = FileProvider.getUriForFile(
++                    context,
++                    "${context.packageName}.fileprovider",
++                    targetFile
++                )
++                val installIntent = Intent(Intent.ACTION_VIEW).apply {
++                    setDataAndType(contentUri, "application/vnd.android.package-archive")
++                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
++                }
++                context.startActivity(installIntent)
++            }
++        }
++    }
++
++    private fun openRedirectedGet(initialUrl: String): HttpURLConnection {
++        var current = initialUrl
++        repeat(8) {
++            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
++                requestMethod = "GET"
++                instanceFollowRedirects = false
++                connectTimeout = 20_000
++                readTimeout = 60_000
++                setRequestProperty("User-Agent", "CloudVault")
++            }
++            val code = conn.responseCode
++            if (code in 300..399) {
++                val loc = conn.getHeaderField("Location")
++                conn.disconnect()
++                if (loc.isNullOrBlank()) error("Redirect without Location header")
++                current = URL(URL(current), loc).toString()
++            } else if (code in 200..299) {
++                return conn
++            } else {
++                conn.disconnect()
++                error("Download failed (HTTP $code)")
++            }
++        }
++        error("Too many redirects while downloading update")
++    }
++}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
 new file mode 100644
-index 0000000..676d88d
+index 0000000..676c1e0
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,42 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.Context
 +import android.os.Build
++import android.os.SystemClock
 +import android.os.VibrationEffect
 +import android.os.Vibrator
 +import android.os.VibratorManager
++import java.util.concurrent.atomic.AtomicLong
++
++private val lastHapticTickMs = AtomicLong(0L)
++private const val HAPTIC_COOLDOWN_MS = 95L
 +
 +/**
-+ * Triggers a crisp, short ColorOS-style tactile tick via the hardware vibrator
-+ * so users always feel subtle feedback when sliding the liquid pill or changing tabs.
++ * Triggers a consistently soft, smooth tactile tick with a cooldown so fast or
++ * repeated drags on the bottom Liquid Pill never stack into a harsh vibration.
 + */
 +fun performCrispHapticTick(context: Context) {
++    val now = SystemClock.elapsedRealtime()
++    val prev = lastHapticTickMs.get()
++    if (now - prev < HAPTIC_COOLDOWN_MS) return
++    if (!lastHapticTickMs.compareAndSet(prev, now)) return
++
 +    runCatching {
 +        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
 +            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -395,11 +522,14 @@ index 0000000..676d88d
 +            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
 +        }
 +        if (vibrator == null || !vibrator.hasVibrator()) return
-+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-+            vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-+        } else {
-+            vibrator.vibrate(VibrationEffect.createOneShot(14L, 110))
++        runCatching { vibrator.cancel() }
++        val effect = when {
++            vibrator.hasAmplitudeControl() -> VibrationEffect.createOneShot(8L, 48)
++            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
++                VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
++            else -> VibrationEffect.createOneShot(10L, 60)
 +        }
++        vibrator.vibrate(effect)
 +    }
 +}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
@@ -647,7 +777,7 @@ index 0000000..8a53679
 +    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..fc6b364 100644
+index 3c038e8..7adeb47 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 @@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
@@ -698,13 +828,14 @@ index 3c038e8..fc6b364 100644
          }
      }
  
-@@ -237,6 +244,12 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -237,6 +244,13 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          LocalPlatformScreens provides AndroidPlatformScreens,
          LocalPlatformCapabilities provides capabilities,
          LocalLauncherIconOptions provides AndroidLauncherIconOptions.takeUnless { capabilities.usesRemoteControl },
 +        LocalRemoteVideoPreview provides { url, title, headers, mod, onThumb -> AndroidRemoteVideoPreview(url, title, headers, mod, onThumb) },
 +        LocalRemoteFullscreenPlayer provides { qs, sel, title, onSel, onThumb, onClose -> AndroidRemoteFullscreenPlayer(qs, sel, title, onSel, onThumb, onClose) },
 +        LocalHapticTick provides { performCrispHapticTick(context) },
++        LocalAppUpdateInstaller provides { apkUrl, ver, onProg -> AndroidAppUpdateInstaller.downloadAndInstall(context, apkUrl, ver, onProg) },
 +        LocalRemoteVideoExtractor provides { targetUrl -> AndroidYtDlpExtractor.extract(context, targetUrl) },
 +        LocalRemoteVideoSniffer provides { pageUrl, mod, onFound -> AndroidRemoteVideoSniffer(pageUrl, mod, onFound) },
 +        LocalLocalVideoThumbPicker provides { filePath, mod, onReady -> AndroidLocalVideoThumbPicker(filePath, mod, onReady) },
@@ -713,10 +844,10 @@ index 3c038e8..fc6b364 100644
          content()
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
 new file mode 100644
-index 0000000..c51f320
+index 0000000..a0dff0a
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
-@@ -0,0 +1,1058 @@
+@@ -0,0 +1,1080 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.pm.ActivityInfo
@@ -734,6 +865,8 @@ index 0000000..c51f320
 +import androidx.compose.animation.fadeOut
 +import androidx.compose.foundation.Canvas
 +import androidx.compose.foundation.background
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.border
 +import androidx.compose.foundation.basicMarquee
 +import androidx.compose.foundation.clickable
 +import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -1687,13 +1820,33 @@ index 0000000..c51f320
 +                                .padding(horizontal = 6.dp)
 +                        )
 +                        if (qualities.size > 1) {
++                            val qualityBadgeText = remember(selectedQuality.resolution, selectedQuality.label) {
++                                val h = selectedQuality.resolution?.substringAfter('x')?.toIntOrNull()
++                                    ?: Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
++                                        .find(selectedQuality.label)?.groupValues?.get(1)?.toIntOrNull()
++                                    ?: 0
++                                when {
++                                    h >= 2160 -> "4K"
++                                    h >= 1440 -> "2K"
++                                    h >= 720 -> "HD"
++                                    else -> "HQ"
++                                }
++                            }
 +                            Box {
 +                                IconButton(onClick = { showQualityMenu = true }) {
-+                                    Icon(
-+                                        imageVector = Icons.Filled.HighQuality,
-+                                        contentDescription = "Quality",
-+                                        tint = Color.White
-+                                    )
++                                    Box(
++                                        modifier = Modifier
++                                            .border(1.6.dp, Color.White, RoundedCornerShape(4.dp))
++                                            .padding(horizontal = 4.dp, vertical = 1.dp),
++                                        contentAlignment = Alignment.Center
++                                    ) {
++                                        Text(
++                                            text = qualityBadgeText,
++                                            color = Color.White,
++                                            style = MaterialTheme.typography.labelSmall,
++                                            fontWeight = FontWeight.ExtraBold
++                                        )
++                                    }
 +                                }
 +                                DropdownMenu(
 +                                    expanded = showQualityMenu,
@@ -3507,17 +3660,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..160a39e 100644
+index f1acc86..c46e68c 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.1"
++appVersion = "5.0.2"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "24"
++appVersionCode = "25"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -3716,6 +3869,18 @@ index fcf4355..5981e67 100644
          }
      }
  
+diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/update/AppRelease.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/update/AppRelease.kt
+index 7ea22c0..d5c883f 100644
+--- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/update/AppRelease.kt
++++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/core/update/AppRelease.kt
+@@ -3,5 +3,6 @@ package com.drdisagree.teledrive.core.update
+ data class AppRelease(
+     val version: String,
+     val notes: String,
+-    val pageUrl: String
++    val pageUrl: String,
++    val apkUrl: String? = null
+ )
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
 index 60d9928..23a1543 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
@@ -4246,6 +4411,66 @@ index 6fb0cca..315a45e 100644
          const val MAX_BACKOFF_SECONDS = 300
 +        const val MAX_PREMIUM_WAITS = 24
 +        const val PREMIUM_FALLBACK_SECONDS = 15
+     }
+ }
+diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/GitHubRelease.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/GitHubRelease.kt
+index 7de3757..2ef2c46 100644
+--- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/GitHubRelease.kt
++++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/GitHubRelease.kt
+@@ -3,11 +3,18 @@ package com.drdisagree.teledrive.core.update
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
+ 
++@Serializable
++internal data class GitHubAsset(
++    val name: String = "",
++    @SerialName("browser_download_url") val downloadUrl: String = ""
++)
++
+ @Serializable
+ internal data class GitHubRelease(
+     @SerialName("tag_name") val tag: String,
+     @SerialName("html_url") val pageUrl: String,
+     val body: String? = null,
+     val draft: Boolean = false,
+-    @SerialName("prerelease") val preRelease: Boolean = false
++    @SerialName("prerelease") val preRelease: Boolean = false,
++    val assets: List<GitHubAsset> = emptyList()
+ )
+diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt
+index ae511a7..bac5847 100644
+--- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt
++++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt
+@@ -29,11 +29,19 @@ class UpdateChecker(
+         val latest = release.tag.removePrefix("v").trim()
+         if (!isNewer(latest, currentVersion)) return@withContext Result.success(null)
+ 
++        val apkAssetUrl = release.assets
++            .filter { it.name.endsWith(".apk", ignoreCase = true) && it.downloadUrl.startsWith("https://", ignoreCase = true) }
++            .let { apks ->
++                apks.firstOrNull { it.name.contains("arm64", ignoreCase = true) } ?: apks.firstOrNull()
++            }
++            ?.downloadUrl
++
+         Result.success(
+             AppRelease(
+                 version = latest,
+                 notes = release.body.orEmpty().trim(),
+-                pageUrl = release.pageUrl
++                pageUrl = release.pageUrl,
++                apkUrl = apkAssetUrl
+             )
+         )
+     }
+@@ -75,8 +83,8 @@ class UpdateChecker(
+     private companion object {
+         const val TAG = "UpdateChecker"
+         const val RELEASES_URL =
+-            "https://api.github.com/repos/Mahmud0808/TeleDrive/releases/latest"
+-        const val USER_AGENT = "TeleDrive"
++            "https://api.github.com/repos/SUNIL123124/TeleDrive/releases/latest"
++        const val USER_AGENT = "CloudVault"
+         const val TIMEOUT_MS = 15_000
      }
  }
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/TransferRepositoryImpl.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/TransferRepositoryImpl.kt
@@ -6013,6 +6238,150 @@ index 0000000..3ef160f
 +        }
 +    )
 +}
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/UpdateDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/UpdateDialog.kt
+index aa4be93..5936bfc 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/UpdateDialog.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/UpdateDialog.kt
+@@ -3,26 +3,36 @@ package com.drdisagree.teledrive.presentation.components
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.ButtonDefaults
++import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableFloatStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+-import org.jetbrains.compose.resources.stringResource
+ import androidx.compose.ui.unit.dp
++import com.drdisagree.teledrive.core.update.AppRelease
++import com.drdisagree.teledrive.presentation.common.MarkdownText
+ import com.drdisagree.teledrive.presentation.components.glass.GlassAlertDialog
++import com.drdisagree.teledrive.presentation.platform.LocalAppUpdateInstaller
+ import com.drdisagree.teledrive.resources.Res
+ import com.drdisagree.teledrive.resources.about_update_download
+ import com.drdisagree.teledrive.resources.about_update_from
+ import com.drdisagree.teledrive.resources.about_update_later
+ import com.drdisagree.teledrive.resources.about_update_title
+-import com.drdisagree.teledrive.core.update.AppRelease
+-import com.drdisagree.teledrive.presentation.common.MarkdownText
++import kotlinx.coroutines.launch
++import org.jetbrains.compose.resources.stringResource
+ 
+ @Composable
+ fun UpdateDialog(
+@@ -32,8 +42,14 @@ fun UpdateDialog(
+     onDownload: () -> Unit,
+     onDismiss: () -> Unit
+ ) {
++    val installer = LocalAppUpdateInstaller.current
++    val scope = rememberCoroutineScope()
++    var downloading by remember { mutableStateOf(false) }
++    var progress by remember { mutableFloatStateOf(0f) }
++    var errorMessage by remember { mutableStateOf<String?>(null) }
++
+     GlassAlertDialog(
+-        onDismissRequest = onDismiss,
++        onDismissRequest = { if (!downloading) onDismiss() },
+         title = { Text(stringResource(Res.string.about_update_title, release.version)) },
+         text = {
+             FocusRingHost {
+@@ -56,6 +72,37 @@ fun UpdateDialog(
+                                 onOpenUrl = onOpenUrl
+                             )
+                         }
++                        if (downloading) {
++                            Spacer(Modifier.height(14.dp))
++                            if (progress > 0f) {
++                                LinearProgressIndicator(
++                                    progress = { progress },
++                                    modifier = Modifier.fillMaxWidth()
++                                )
++                                Spacer(Modifier.height(4.dp))
++                                Text(
++                                    text = "Downloading update... ${(progress * 100).toInt()}%",
++                                    style = MaterialTheme.typography.labelSmall,
++                                    color = MaterialTheme.colorScheme.primary
++                                )
++                            } else {
++                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
++                                Spacer(Modifier.height(4.dp))
++                                Text(
++                                    text = "Downloading update...",
++                                    style = MaterialTheme.typography.labelSmall,
++                                    color = MaterialTheme.colorScheme.primary
++                                )
++                            }
++                        }
++                        errorMessage?.let { msg ->
++                            Spacer(Modifier.height(10.dp))
++                            Text(
++                                text = msg,
++                                style = MaterialTheme.typography.bodySmall,
++                                color = MaterialTheme.colorScheme.error
++                            )
++                        }
+                     }
+                     VerticalScrollbar(notesScroll)
+                 }
+@@ -63,14 +110,42 @@ fun UpdateDialog(
+         },
+         confirmButton = {
+             FocusRingHost {
+-                Button(onClick = onDownload, shapes = ButtonDefaults.shapes()) {
+-                    Text(stringResource(Res.string.about_update_download))
++                Button(
++                    enabled = !downloading,
++                    onClick = {
++                        val apkUrl = release.apkUrl
++                        if (apkUrl != null && installer != null) {
++                            downloading = true
++                            progress = 0f
++                            errorMessage = null
++                            scope.launch {
++                                val res = installer(apkUrl, release.version) { p -> progress = p }
++                                downloading = false
++                                res.onFailure { err ->
++                                    errorMessage = err.message ?: "Update download failed"
++                                }
++                            }
++                        } else {
++                            onDownload()
++                        }
++                    },
++                    shapes = ButtonDefaults.shapes()
++                ) {
++                    Text(
++                        if (downloading) "Downloading..."
++                        else if (release.apkUrl != null && installer != null) "Update Now"
++                        else stringResource(Res.string.about_update_download)
++                    )
+                 }
+             }
+         },
+         dismissButton = {
+             FocusRingHost {
+-                OutlinedButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
++                OutlinedButton(
++                    enabled = !downloading,
++                    onClick = onDismiss,
++                    shapes = ButtonDefaults.shapes()
++                ) {
+                     Text(stringResource(Res.string.about_update_later))
+                 }
+             }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt
 index ad2d2bb..3cb13f5 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/files/FilesScreen.kt
@@ -7188,10 +7557,10 @@ index 9d020f7..b133f24 100644
  private val AVATAR_SIZE = 32.dp
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
-index 0000000..1a31a0a
+index 0000000..a75f93f
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,866 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import androidx.compose.foundation.background
@@ -7294,7 +7663,9 @@ index 0000000..1a31a0a
 +    var finalizingSniff by remember { mutableStateOf(false) }
 +
 +    var detectedThumbUrl by remember { mutableStateOf<String?>(null) }
++    var autoThumbBytes by remember { mutableStateOf<ByteArray?>(null) }
 +    var customThumbBytes by remember { mutableStateOf<ByteArray?>(null) }
++    var loadingSizes by remember { mutableStateOf(false) }
 +    var openFullscreenPlayer by remember { mutableStateOf(false) }
 +    var progress by remember { mutableStateOf<RemoteUrlProgress?>(null) }
 +    var error by remember { mutableStateOf<String?>(null) }
@@ -7398,6 +7769,29 @@ index 0000000..1a31a0a
 +        }
 +    }
 +
++    // Fetch real thumbnail bytes (with site headers) and real quality sizes when result card appears
++    LaunchedEffect(inspection?.resolvedUrl, inspection?.thumbnailUrl, detectedThumbUrl) {
++        val info = inspection ?: return@LaunchedEffect
++        val headers = info.qualities.firstOrNull()?.headers.orEmpty()
++        val thumbUrl = info.thumbnailUrl ?: detectedThumbUrl
++        if (thumbUrl != null && autoThumbBytes == null) {
++            autoThumbBytes = RemoteUrlUploader.downloadThumbnailBytes(thumbUrl, headers)
++        }
++        val needsSizes = info.qualities.any { it.sizeBytes == null }
++        if (needsSizes && !loadingSizes) {
++            loadingSizes = true
++            val enriched = RemoteUrlUploader.resolveQualitySizes(info.qualities)
++            if (inspection?.resolvedUrl == info.resolvedUrl) {
++                inspection = info.copy(qualities = enriched)
++                val selUrl = selectedQuality?.url
++                if (selUrl != null) {
++                    selectedQuality = enriched.firstOrNull { it.url == selUrl } ?: selectedQuality
++                }
++            }
++            loadingSizes = false
++        }
++    }
++
 +    // Timeout watcher for hidden background sniffer (prompts user cleanly if site requires tap-to-play)
 +    LaunchedEffect(activeSnifferUrl, snifferVisible, sniffedStreams.size) {
 +        if (activeSnifferUrl != null && !snifferVisible && sniffedStreams.isEmpty()) {
@@ -7424,6 +7818,7 @@ index 0000000..1a31a0a
 +        finalizingSniff = false
 +        customThumbBytes = null
 +        detectedThumbUrl = null
++        autoThumbBytes = null
 +        openFullscreenPlayer = false
 +
 +        activeJob?.cancel()
@@ -7582,6 +7977,7 @@ index 0000000..1a31a0a
 +                            sniffedStreams = emptyList()
 +                            customThumbBytes = null
 +                            detectedThumbUrl = null
++        autoThumbBytes = null
 +                            error = null
 +                        },
 +                        label = { Text("Paste Video Link") },
@@ -7749,10 +8145,10 @@ index 0000000..1a31a0a
 +                                    .clickable { openFullscreenPlayer = true },
 +                                contentAlignment = Alignment.Center
 +                            ) {
-+                                val thumbModel: Any? = customThumbBytes ?: info.thumbnailUrl ?: detectedThumbUrl
-+                                if (thumbModel != null) {
++                                val thumbBytes: ByteArray? = customThumbBytes ?: autoThumbBytes
++                                if (thumbBytes != null) {
 +                                    AsyncImage(
-+                                        model = thumbModel,
++                                        model = thumbBytes,
 +                                        contentDescription = displayTitle,
 +                                        contentScale = ContentScale.Crop,
 +                                        modifier = Modifier.fillMaxSize()
@@ -7760,35 +8156,38 @@ index 0000000..1a31a0a
 +                                    Box(
 +                                        modifier = Modifier
 +                                            .fillMaxSize()
-+                                            .background(Color.Black.copy(alpha = 0.25f))
++                                            .background(Color.Black.copy(alpha = 0.28f))
 +                                    )
 +                                }
-+                                Box(
-+                                    modifier = Modifier
-+                                        .size(58.dp)
-+                                        .clip(CircleShape)
-+                                        .background(Color.Black.copy(alpha = 0.68f))
-+                                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-+                                    contentAlignment = Alignment.Center
++                                Column(
++                                    horizontalAlignment = Alignment.CenterHorizontally,
++                                    verticalArrangement = Arrangement.spacedBy(8.dp)
 +                                ) {
-+                                    Icon(
-+                                        imageVector = Icons.Filled.PlayArrow,
-+                                        contentDescription = "Play in CloudVault Player",
-+                                        tint = Color.White,
-+                                        modifier = Modifier.size(34.dp)
++                                    Box(
++                                        modifier = Modifier
++                                            .size(58.dp)
++                                            .clip(CircleShape)
++                                            .background(Color.Black.copy(alpha = 0.68f))
++                                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
++                                        contentAlignment = Alignment.Center
++                                    ) {
++                                        Icon(
++                                            imageVector = Icons.Filled.PlayArrow,
++                                            contentDescription = "Play in CloudVault Player",
++                                            tint = Color.White,
++                                            modifier = Modifier.size(34.dp)
++                                        )
++                                    }
++                                    Text(
++                                        text = "Tap to play",
++                                        color = Color.White.copy(alpha = 0.95f),
++                                        style = MaterialTheme.typography.labelSmall,
++                                        modifier = Modifier
++                                            .clip(RoundedCornerShape(8.dp))
++                                            .background(Color.Black.copy(alpha = 0.55f))
++                                            .padding(horizontal = 10.dp, vertical = 3.dp)
 +                                    )
 +                                }
-+                                Text(
-+                                    text = "Tap to play · Switch quality or capture frame inside",
-+                                    color = Color.White.copy(alpha = 0.92f),
-+                                    style = MaterialTheme.typography.labelSmall,
-+                                    modifier = Modifier
-+                                        .align(Alignment.BottomCenter)
-+                                        .padding(bottom = 8.dp)
-+                                        .clip(RoundedCornerShape(8.dp))
-+                                        .background(Color.Black.copy(alpha = 0.55f))
-+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-+                                )
 +                            }
 +
 +                            Text(
@@ -7799,29 +8198,80 @@ index 0000000..1a31a0a
 +                                overflow = TextOverflow.Ellipsis
 +                            )
 +
-+                            // Clean Quality Picker Chips
-+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
++                            // 9xBuddy-Style Vertical Quality List (Highest at top, lowest at bottom) with real format & size
++                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 +                                Text(
 +                                    text = "Select Quality (${info.qualities.size} available)",
 +                                    style = MaterialTheme.typography.labelSmall,
 +                                    color = MaterialTheme.colorScheme.onSurfaceVariant
 +                                )
-+                                Row(
-+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-+                                ) {
-+                                    info.qualities.forEach { q ->
-+                                        val tag = if (q.isHls) "${q.label} · HLS" else q.label
-+                                        FilterChip(
-+                                            selected = q.url == current.url,
-+                                            onClick = { selectedQuality = q },
-+                                            label = { Text(tag) }
-+                                        )
++                                info.qualities.forEach { q ->
++                                    val isSelected = q.url == current.url
++                                    val formatBadge = q.formatTag ?: RemoteUrlUploader.detectFormatTag(q.url, q.isHls)
++                                    val sizeLabel = when {
++                                        q.sizeBytes != null && q.sizeBytes > 0L ->
++                                            (if (q.isEstimatedSize) "~" else "") + Formatters.bytes(q.sizeBytes)
++                                        loadingSizes -> "..."
++                                        else -> ""
++                                    }
++                                    Row(
++                                        modifier = Modifier
++                                            .fillMaxWidth()
++                                            .clip(RoundedCornerShape(12.dp))
++                                            .background(
++                                                if (isSelected) MaterialTheme.colorScheme.primaryContainer
++                                                else MaterialTheme.colorScheme.surfaceContainerHigh
++                                            )
++                                            .border(
++                                                width = if (isSelected) 1.5.dp else 1.dp,
++                                                color = if (isSelected) MaterialTheme.colorScheme.primary
++                                                else MaterialTheme.colorScheme.outlineVariant,
++                                                shape = RoundedCornerShape(12.dp)
++                                            )
++                                            .clickable { selectedQuality = q }
++                                            .padding(horizontal = 12.dp, vertical = 10.dp),
++                                        horizontalArrangement = Arrangement.SpaceBetween,
++                                        verticalAlignment = Alignment.CenterVertically
++                                    ) {
++                                        Row(
++                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
++                                            verticalAlignment = Alignment.CenterVertically
++                                        ) {
++                                            Text(
++                                                text = formatBadge,
++                                                style = MaterialTheme.typography.labelSmall,
++                                                fontWeight = FontWeight.Bold,
++                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
++                                                else MaterialTheme.colorScheme.primary,
++                                                modifier = Modifier
++                                                    .clip(RoundedCornerShape(6.dp))
++                                                    .background(
++                                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
++                                                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
++                                                    )
++                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
++                                            )
++                                            Text(
++                                                text = q.label,
++                                                style = MaterialTheme.typography.bodyMedium,
++                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
++                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
++                                                else MaterialTheme.colorScheme.onSurface
++                                            )
++                                        }
++                                        if (sizeLabel.isNotEmpty()) {
++                                            Text(
++                                                text = sizeLabel,
++                                                style = MaterialTheme.typography.labelMedium,
++                                                fontWeight = FontWeight.SemiBold,
++                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
++                                                else MaterialTheme.colorScheme.onSurfaceVariant
++                                            )
++                                        }
 +                                    }
 +                                }
 +                            }
 +
-+                            // Thumbnail Status Row
 +                            if (customThumbBytes != null) {
 +                                Row(
 +                                    modifier = Modifier.fillMaxWidth(),
@@ -7829,7 +8279,7 @@ index 0000000..1a31a0a
 +                                    verticalAlignment = Alignment.CenterVertically
 +                                ) {
 +                                    Text(
-+                                        text = "Custom video frame selected as thumbnail",
++                                        text = "Custom frame selected",
 +                                        style = MaterialTheme.typography.labelSmall,
 +                                        color = MaterialTheme.colorScheme.primary
 +                                    )
@@ -7837,12 +8287,6 @@ index 0000000..1a31a0a
 +                                        Text("Reset")
 +                                    }
 +                                }
-+                            } else if (info.thumbnailUrl != null || detectedThumbUrl != null) {
-+                                Text(
-+                                    text = "Auto thumbnail ready · Tap Play → Camera to pick a custom frame",
-+                                    style = MaterialTheme.typography.labelSmall,
-+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-+                                )
 +                            }
 +                        }
 +                    }
@@ -7944,6 +8388,7 @@ index 0000000..1a31a0a
 +                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Downloading video")
 +                                activeJob = scope.launch {
 +                                    val thumbForUpload = customThumbBytes
++                                        ?: autoThumbBytes
 +                                        ?: (ready.thumbnailUrl ?: detectedThumbUrl)?.let { tUrl ->
 +                                            RemoteUrlUploader.downloadThumbnailBytes(tUrl, chosen.headers)
 +                                        }
@@ -7984,10 +8429,10 @@ index 0000000..1a31a0a
 +}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..fdc4648
+index 0000000..7690210
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
-@@ -0,0 +1,875 @@
+@@ -0,0 +1,976 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import com.drdisagree.teledrive.core.common.AppResult
@@ -8015,7 +8460,10 @@ index 0000000..fdc4648
 +    val isHls: Boolean,
 +    val bandwidthBps: Long = 0L,
 +    val resolution: String? = null,
-+    val headers: Map<String, String> = emptyMap()
++    val headers: Map<String, String> = emptyMap(),
++    val sizeBytes: Long? = null,
++    val isEstimatedSize: Boolean = false,
++    val formatTag: String? = null
 +)
 +
 +data class RemoteUrlProgress(
@@ -8167,7 +8615,11 @@ index 0000000..fdc4648
 +                    RemoteQualityOption(
 +                        label = "Original",
 +                        url = resolvedUrl,
-+                        isHls = false
++                        isHls = false,
++                        headers = requestHeaders,
++                        sizeBytes = contentLength,
++                        isEstimatedSize = false,
++                        formatTag = detectFormatTag(resolvedUrl, isHls = false, contentType = contentType)
 +                    )
 +                )
 +                RemoteUrlInspection.Ready(
@@ -8227,6 +8679,96 @@ index 0000000..fdc4648
 +            }
 +        }
 +        fallback
++    }
++
++    /** Detects an accurate short format badge (HLS / MP4 / WEBM / MKV / MOV / VIDEO). */
++    fun detectFormatTag(url: String, isHls: Boolean, contentType: String? = null): String {
++        if (isHls) return "HLS"
++        val clean = url.substringBefore('?').substringBefore('#').lowercase()
++        val ct = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
++        return when {
++            clean.endsWith(".m3u8") || ct.contains("mpegurl") -> "HLS"
++            clean.endsWith(".mp4") || ct == "video/mp4" -> "MP4"
++            clean.endsWith(".webm") || ct == "video/webm" -> "WEBM"
++            clean.endsWith(".mkv") || ct == "video/x-matroska" -> "MKV"
++            clean.endsWith(".mov") || ct == "video/quicktime" -> "MOV"
++            clean.endsWith(".ts") || ct == "video/mp2t" -> "TS"
++            else -> "VIDEO"
++        }
++    }
++
++    /**
++     * Resolves real file sizes for each quality option:
++     * - Direct streams: exact server Content-Length via HEAD / 1-byte Range request.
++     * - HLS streams: fetches one media playlist to sum real #EXTINF durations, then computes
++     *   bandwidth * duration / 8 (marked isEstimatedSize = true). Never fabricates sizes.
++     */
++    suspend fun resolveQualitySizes(
++        qualities: List<RemoteQualityOption>
++    ): List<RemoteQualityOption> = withContext(Dispatchers.IO) {
++        if (qualities.isEmpty()) return@withContext qualities
++        var hlsDurationSec: Double? = null
++        val firstHls = qualities.firstOrNull { it.isHls }
++        if (firstHls != null) {
++            hlsDurationSec = fetchHlsDurationSeconds(firstHls.url, firstHls.headers)
++        }
++        qualities.map { opt ->
++            val fmt = opt.formatTag ?: detectFormatTag(opt.url, opt.isHls)
++            if (opt.sizeBytes != null && opt.sizeBytes > 0L) {
++                opt.copy(formatTag = fmt)
++            } else if (opt.isHls) {
++                val est = if (hlsDurationSec != null && hlsDurationSec > 1.0 && opt.bandwidthBps > 0L) {
++                    ((opt.bandwidthBps.toDouble() * hlsDurationSec) / 8.0).toLong().takeIf { it > 0L }
++                } else null
++                opt.copy(sizeBytes = est, isEstimatedSize = est != null, formatTag = fmt)
++            } else {
++                val exact = fetchDirectContentLength(opt.url, opt.headers)
++                opt.copy(sizeBytes = exact, isEstimatedSize = false, formatTag = fmt)
++            }
++        }
++    }
++
++    private fun fetchHlsDurationSeconds(mediaPlaylistUrl: String, headers: Map<String, String>): Double? {
++        return runCatching {
++            val validated = openValidatedConnection(mediaPlaylistUrl, "GET", null, null, headers)
++            val conn = validated.connection
++            try {
++                if (conn.responseCode !in 200..299) return@runCatching null
++                val body = readBoundedText(conn, MAX_PLAYLIST_BYTES)
++                if (!body.contains("#EXTINF:")) return@runCatching null
++                var total = 0.0
++                val rx = Regex("#EXTINF:([0-9]+(?:\.[0-9]+)?)")
++                for (m in rx.findAll(body)) {
++                    total += m.groupValues[1].toDoubleOrNull() ?: 0.0
++                }
++                total.takeIf { it > 1.0 }
++            } finally {
++                runCatching { conn.disconnect() }
++            }
++        }.getOrNull()
++    }
++
++    private fun fetchDirectContentLength(url: String, headers: Map<String, String>): Long? {
++        return runCatching {
++            val head = openValidatedConnection(url, "HEAD", null, null, headers)
++            val conn = head.connection
++            try {
++                val len = conn.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
++                if (len != null) return@runCatching len
++            } finally {
++                runCatching { conn.disconnect() }
++            }
++            val rangeHeaders = headers.toMutableMap().apply { put("Range", "bytes=0-0") }
++            val get = openValidatedConnection(url, "GET", null, null, rangeHeaders)
++            val gConn = get.connection
++            try {
++                val cr = gConn.getHeaderField("Content-Range")
++                val totalFromRange = cr?.substringAfter('/', "")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
++                totalFromRange ?: gConn.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
++            } finally {
++                runCatching { gConn.disconnect() }
++            }
++        }.getOrNull()
 +    }
 +
 +    /** Downloads a remote thumbnail image (max 3 MB, SSRF-checked) for automatic upload thumbnails. */
@@ -8557,7 +9099,10 @@ index 0000000..fdc4648
 +
 +        for (line in lines) {
 +            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
-+                pendingBandwidth = Regex("""BANDWIDTH=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
++                val avgBw = Regex("""AVERAGE-BANDWIDTH=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull()
++                val peakBw = Regex("""(?:^|,)BANDWIDTH=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull()
++                    ?: Regex("""BANDWIDTH=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull()
++                pendingBandwidth = avgBw ?: peakBw ?: 0L
 +                pendingRes = Regex("""RESOLUTION=(\d+x\d+)""").find(line)?.groupValues?.get(1)
 +            } else if (line.isNotEmpty() && !line.startsWith("#")) {
 +                val resolved = runCatching { baseUri.resolve(line).toString() }.getOrNull() ?: continue
@@ -8574,7 +9119,8 @@ index 0000000..fdc4648
 +                        url = resolved,
 +                        isHls = true,
 +                        bandwidthBps = pendingBandwidth,
-+                        resolution = pendingRes
++                        resolution = pendingRes,
++                        formatTag = "HLS"
 +                    )
 +                }
 +                pendingBandwidth = 0L
@@ -9267,6 +9813,23 @@ index 0d87251..cfd82bd 100644
  }
  
  val LocalMultiFilePicker = staticCompositionLocalOf<MultiFilePicker> {
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
+new file mode 100644
+index 0000000..1800fb4
+--- /dev/null
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
+@@ -0,0 +1,11 @@
++package com.drdisagree.teledrive.presentation.platform
++
++import androidx.compose.runtime.staticCompositionLocalOf
++
++typealias AppUpdateInstaller = suspend (
++    apkUrl: String,
++    version: String,
++    onProgress: (Float) -> Unit
++) -> Result<Unit>
++
++val LocalAppUpdateInstaller = staticCompositionLocalOf<AppUpdateInstaller?> { null }
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
 new file mode 100644
 index 0000000..cea2a03
@@ -9674,7 +10237,7 @@ index 7c3c6e2..85b6dfa 100644
 +private val PILL_HEIGHT = 54.dp
  private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
-index 85ed611..e7f08c0 100644
+index 85ed611..f6b0dc0 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/MainScaffold.kt
 @@ -12,6 +12,9 @@ import androidx.compose.animation.slideInHorizontally
@@ -9687,7 +10250,20 @@ index 85ed611..e7f08c0 100644
  import androidx.compose.foundation.background
  import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.Row
-@@ -192,6 +195,11 @@ internal fun MainScaffold(
+@@ -87,8 +90,12 @@ internal fun MainScaffold(
+     val currentDestination = backStackEntry?.destination
+ 
+     val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
++    // Require BOTH medium width (>=600dp) AND medium height (>=480dp) so rotating a phone
++    // to landscape never switches to NavigationRail or tears down HorizontalPager / open dialogs.
+     val useRail = windowSizeClass.isWidthAtLeastBreakpoint(
+         WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND
++    ) && windowSizeClass.isHeightAtLeastBreakpoint(
++        WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
+     )
+     val isTopLevel = TopLevelDestination.entries.any { destination ->
+         currentDestination.belongsTo(destination, useRail)
+@@ -192,6 +199,11 @@ internal fun MainScaffold(
          ) {
              val navBackdrop = if (LocalLiquidGlass.current) rememberGlassBackdrop() else null
              val filesFab = remember { FilesFabState() }
@@ -9699,7 +10275,7 @@ index 85ed611..e7f08c0 100644
              CompositionLocalProvider(
                  LocalBottomBarHeight provides if (showRail) 0.dp else BottomBarHeight,
                  LocalFilesFab provides filesFab
-@@ -213,18 +221,23 @@ internal fun MainScaffold(
+@@ -213,18 +225,23 @@ internal fun MainScaffold(
                              }
                          )
                          .glassSource(navBackdrop),
@@ -9730,7 +10306,7 @@ index 85ed611..e7f08c0 100644
                  androidx.compose.animation.AnimatedVisibility(
                      visible = isTopLevel,
                      enter = slideInVertically(barSlideSpec()) { height -> height } +
-@@ -236,13 +249,24 @@ internal fun MainScaffold(
+@@ -236,13 +253,24 @@ internal fun MainScaffold(
                      FloatingNavigationBar(
                          backdrop = navBackdrop,
                          selectedIndex = selectedNavIndex,
