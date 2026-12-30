@@ -124,12 +124,21 @@ jobs:
           ls -lh "$APK_NAME"
           TAG="cloudvault-v${APP_VER}"
           TITLE="CloudVault v${APP_VER}"
-          NOTES="Signed release ${TITLE} for arm64-v8a. Installs cleanly over the previous version."
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_NAME" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          if [ -f RELEASE_NOTES.md ]; then
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              gh release upload "$TAG" "$APK_NAME" --clobber
+              gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md
+            else
+              gh release create "$TAG" "$APK_NAME" --title "$TITLE" --notes-file RELEASE_NOTES.md
+            fi
           else
-            gh release create "$TAG" "$APK_NAME" --title "$TITLE" --notes "$NOTES"
+            NOTES="Signed release ${TITLE} for arm64-v8a. Installs cleanly over the previous version."
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              gh release upload "$TAG" "$APK_NAME" --clobber
+              gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            else
+              gh release create "$TAG" "$APK_NAME" --title "$TITLE" --notes "$NOTES"
+            fi
           fi
           {
             echo "### ${TITLE}"
