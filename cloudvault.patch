@@ -1,19 +1,17 @@
-diff --git a/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..adff4b8
+index 0000000..0223ba5
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,10 @@
-+## What's New in CloudVault v5.0.0
+@@ -0,0 +1,8 @@
++# CloudVault v5.0.1
 +
-+### 1DM / XPlayer-Style Ultra Video Sniffer
-+- **Range-Header Video Detection**: Automatically captures any playing video stream carrying a `Range: bytes=` request header—even when the stream URL is completely disguised or has no `.mp4`/`.m3u8` extension.
-+- **Live `Content-Type` & `#EXTM3U` Probing**: Background 64-byte header/prefix inspection detects obfuscated HLS playlists (`.txt`, tokenized URLs) and raw MP4 streams automatically with full SSRF host protection.
-+- **Embedded `<iframe>` `yt-dlp` Extraction**: Automatically detects external player iframes inside webpages and runs them through the built-in `yt-dlp` engine to surface all available video qualities.
-+- **`aria2c` Accelerator Bundled**: Added `youtubedl-android:aria2c` (`0.18.1`) alongside `yt-dlp` (`arm64-v8a`).
-+
-+### Refined Navigation Haptics
-+- **Liquid Pill Drag-Only Tick**: Crisp hardware `EFFECT_TICK` vibration now triggers exclusively while sliding/dragging the bottom ColorOS Liquid Pill across tabs—removed from full-screen `HorizontalPager` swipes and standard tab taps for a cleaner flagship feel.
++## Highlights
++- **Fixed White-Screen Freeze on Quality Detection**: Resolved the loop where tapping detected streams re-routed obfuscated HLS URLs back into the WebView sniffer. Detected streams now parse `#EXTM3U` / `#EXT-X-STREAM-INF` playlists directly without re-entering WebView.
++- **9xBuddy-Style Clean Result Card**: Replaced the visible embedded browser box with a clean 16:9 video result card featuring the webpage thumbnail, centered Play button, editable file name, and selectable quality chips.
++- **Hidden Background Sniffer**: WebView stream detection now runs silently in the background with a 9-second timeout and an optional `"Open page"` manual fallback only if automatic detection cannot trigger playback.
++- **Direct Main CloudVault ExoPlayer**: Tapping Play on the result card opens the full CloudVault ExoPlayer directly with an in-player quality selector (preserving playback position), camera frame capture for custom thumbnails, and landscape rotation toggle.
++- **Automatic Official Thumbnail Fallback**: Uploading a fetched video automatically attaches the detected webpage thumbnail (`og:image` / `twitter:image` / `<video poster>`) if you do not manually capture a frame.
 diff --git a/android/build.gradle.kts b/android/build.gradle.kts
 index cc0ac61..6796066 100644
 --- a/android/build.gradle.kts
@@ -369,7 +367,7 @@ index a408c0f..79ebaf3 100644
                      }
              }
          }
-diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
 new file mode 100644
 index 0000000..676d88d
 --- /dev/null
@@ -404,7 +402,7 @@ index 0000000..676d88d
 +        }
 +    }
 +}
-diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
 new file mode 100644
 index 0000000..8a53679
 --- /dev/null
@@ -649,7 +647,7 @@ index 0000000..8a53679
 +    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..0a5b16f 100644
+index 3c038e8..fc6b364 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 @@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
@@ -700,11 +698,12 @@ index 3c038e8..0a5b16f 100644
          }
      }
  
-@@ -237,6 +244,11 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -237,6 +244,12 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          LocalPlatformScreens provides AndroidPlatformScreens,
          LocalPlatformCapabilities provides capabilities,
          LocalLauncherIconOptions provides AndroidLauncherIconOptions.takeUnless { capabilities.usesRemoteControl },
 +        LocalRemoteVideoPreview provides { url, title, headers, mod, onThumb -> AndroidRemoteVideoPreview(url, title, headers, mod, onThumb) },
++        LocalRemoteFullscreenPlayer provides { qs, sel, title, onSel, onThumb, onClose -> AndroidRemoteFullscreenPlayer(qs, sel, title, onSel, onThumb, onClose) },
 +        LocalHapticTick provides { performCrispHapticTick(context) },
 +        LocalRemoteVideoExtractor provides { targetUrl -> AndroidYtDlpExtractor.extract(context, targetUrl) },
 +        LocalRemoteVideoSniffer provides { pageUrl, mod, onFound -> AndroidRemoteVideoSniffer(pageUrl, mod, onFound) },
@@ -712,12 +711,12 @@ index 3c038e8..0a5b16f 100644
          LocalGlassDialogBackdropSlot provides dialogBackdrop
      ) {
          content()
-diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
 new file mode 100644
-index 0000000..e2be361
+index 0000000..c51f320
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
-@@ -0,0 +1,782 @@
+@@ -0,0 +1,1058 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.pm.ActivityInfo
@@ -762,6 +761,10 @@ index 0000000..e2be361
 +import androidx.compose.material.icons.filled.PlayArrow
 +import androidx.compose.material.icons.filled.Replay10
 +import androidx.compose.material.icons.filled.ScreenRotation
++import com.drdisagree.teledrive.presentation.home.RemoteQualityOption
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material.icons.filled.HighQuality
 +import androidx.compose.material3.Icon
 +import androidx.compose.material3.IconButton
 +import androidx.compose.material3.MaterialTheme
@@ -1500,12 +1503,284 @@ index 0000000..e2be361
 +        }
 +    }
 +}
-diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
++
++
++/**
++ * Direct Main CloudVault Fullscreen ExoPlayer for remote URL streams with:
++ * - In-player live Quality Switcher (preserves playback position)
++ * - Exact Main CloudVault PlayerControls + PlayerSession (FIT/ZOOM/FILL, speed, lock, clean scrub)
++ * - Landscape/Portrait rotation toggle
++ * - Camera frame-to-thumbnail capture with shutter flash & crisp haptic tick
++ */
++@OptIn(UnstableApi::class)
++@Composable
++fun AndroidRemoteFullscreenPlayer(
++    qualities: List<RemoteQualityOption>,
++    selectedQuality: RemoteQualityOption,
++    title: String,
++    onSelectQuality: (RemoteQualityOption) -> Unit,
++    onCaptureThumbnail: ((ByteArray) -> Unit)?,
++    onDismiss: () -> Unit
++) {
++    val context = LocalContext.current
++    val activity = LocalActivity.current
++    val view = LocalView.current
++    val hapticTick = LocalHapticTick.current
++    val session = remember { PlayerSession() }
++    var chromeVisible by remember { mutableStateOf(true) }
++    var locked by remember { mutableStateOf(false) }
++    var isLandscape by remember { mutableStateOf(false) }
++    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
++    var flashVisible by remember { mutableStateOf(false) }
++    var showQualityMenu by remember { mutableStateOf(false) }
++    var resumePositionMs by remember { mutableLongStateOf(0L) }
++
++    val player = remember(selectedQuality.url, selectedQuality.headers) {
++        val httpFactory = DefaultHttpDataSource.Factory()
++            .setAllowCrossProtocolRedirects(false)
++            .apply {
++                if (selectedQuality.headers.isNotEmpty()) {
++                    setDefaultRequestProperties(selectedQuality.headers)
++                }
++            }
++        val safeFactory = DataSource.Factory {
++            SsrfSafeHttpDataSource(httpFactory.createDataSource() as DefaultHttpDataSource)
++        }
++        val mediaSourceFactory = DefaultMediaSourceFactory(safeFactory)
++        ExoPlayer.Builder(context)
++            .setMediaSourceFactory(mediaSourceFactory)
++            .build()
++            .apply {
++                val builder = MediaItem.Builder().setUri(selectedQuality.url)
++                if (selectedQuality.isHls || selectedQuality.url.lowercase().contains(".m3u8")) {
++                    builder.setMimeType(MimeTypes.APPLICATION_M3U8)
++                }
++                setMediaItem(builder.build())
++                if (resumePositionMs > 0L) {
++                    seekTo(resumePositionMs)
++                }
++                prepare()
++                playWhenReady = true
++            }
++    }
++
++    DisposableEffect(player) {
++        onDispose {
++            resumePositionMs = player.currentPosition.coerceAtLeast(0L)
++            player.release()
++        }
++    }
++
++    LaunchedEffect(flashVisible) {
++        if (flashVisible) {
++            delay(140L)
++            flashVisible = false
++        }
++    }
++
++    LaunchedEffect(chromeVisible, locked, session.scrubbing, showQualityMenu) {
++        if (chromeVisible && !locked && !session.scrubbing && !showQualityMenu) {
++            delay(3500L)
++            chromeVisible = false
++        }
++    }
++
++    DisposableEffect(activity) {
++        val window = activity?.window
++        val controller = window?.let { WindowInsetsControllerCompat(it, view) }
++        controller?.systemBarsBehavior =
++            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++        controller?.hide(WindowInsetsCompat.Type.systemBars())
++        onDispose {
++            controller?.show(WindowInsetsCompat.Type.systemBars())
++            if (activity != null && activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
++                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
++            }
++        }
++    }
++
++    Dialog(
++        onDismissRequest = onDismiss,
++        properties = DialogProperties(
++            usePlatformDefaultWidth = false,
++            decorFitsSystemWindows = false
++        )
++    ) {
++        Box(
++            modifier = Modifier
++                .fillMaxSize()
++                .background(Color.Black)
++                .clickable(
++                    interactionSource = remember { MutableInteractionSource() },
++                    indication = null
++                ) {
++                    if (!locked) chromeVisible = !chromeVisible
++                }
++        ) {
++            AspectCorrectVideoTexture(
++                player = player,
++                resizeMode = session.resizeMode,
++                onTextureReady = { textureViewRef = it },
++                modifier = Modifier.fillMaxSize()
++            )
++
++            AnimatedVisibility(
++                visible = flashVisible,
++                enter = fadeIn(),
++                exit = fadeOut(),
++                modifier = Modifier.fillMaxSize()
++            ) {
++                Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.35f)))
++            }
++
++            if (locked) {
++                IconButton(
++                    onClick = {
++                        locked = false
++                        chromeVisible = true
++                    },
++                    modifier = Modifier
++                        .align(Alignment.CenterStart)
++                        .padding(start = 16.dp)
++                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
++                ) {
++                    Icon(Icons.Filled.LockOpen, contentDescription = "Unlock", tint = Color.White)
++                }
++            } else {
++                AnimatedVisibility(
++                    visible = chromeVisible && !session.scrubbing,
++                    enter = fadeIn(),
++                    exit = fadeOut(),
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .align(Alignment.TopCenter)
++                ) {
++                    Row(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .background(
++                                Brush.verticalGradient(
++                                    listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
++                                )
++                            )
++                            .statusBarsPadding()
++                            .padding(horizontal = 8.dp, vertical = 6.dp),
++                        verticalAlignment = Alignment.CenterVertically
++                    ) {
++                        IconButton(onClick = onDismiss) {
++                            Icon(
++                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
++                                contentDescription = "Back",
++                                tint = Color.White
++                            )
++                        }
++                        Text(
++                            text = title,
++                            color = Color.White,
++                            style = MaterialTheme.typography.titleMedium.copy(
++                                shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 6f)
++                            ),
++                            maxLines = 1,
++                            modifier = Modifier
++                                .weight(1f)
++                                .basicMarquee(iterations = Int.MAX_VALUE)
++                                .padding(horizontal = 6.dp)
++                        )
++                        if (qualities.size > 1) {
++                            Box {
++                                IconButton(onClick = { showQualityMenu = true }) {
++                                    Icon(
++                                        imageVector = Icons.Filled.HighQuality,
++                                        contentDescription = "Quality",
++                                        tint = Color.White
++                                    )
++                                }
++                                DropdownMenu(
++                                    expanded = showQualityMenu,
++                                    onDismissRequest = { showQualityMenu = false }
++                                ) {
++                                    qualities.forEach { q ->
++                                        DropdownMenuItem(
++                                            text = {
++                                                Text(
++                                                    text = if (q.url == selectedQuality.url) "${q.label}  ✓" else q.label,
++                                                    fontWeight = if (q.url == selectedQuality.url) FontWeight.Bold else FontWeight.Normal
++                                                )
++                                            },
++                                            onClick = {
++                                                showQualityMenu = false
++                                                if (q.url != selectedQuality.url) {
++                                                    resumePositionMs = player.currentPosition.coerceAtLeast(0L)
++                                                    onSelectQuality(q)
++                                                }
++                                            }
++                                        )
++                                    }
++                                }
++                            }
++                        }
++                        if (onCaptureThumbnail != null) {
++                            IconButton(
++                                onClick = {
++                                    val ok = captureTextureFrame(textureViewRef, onCaptureThumbnail)
++                                    if (ok) {
++                                        hapticTick()
++                                        flashVisible = true
++                                        Toast.makeText(context, "Thumbnail captured", Toast.LENGTH_SHORT).show()
++                                    } else {
++                                        Toast.makeText(context, "Wait for video frame to load", Toast.LENGTH_SHORT).show()
++                                    }
++                                }
++                            ) {
++                                Icon(
++                                    imageVector = Icons.Filled.PhotoCamera,
++                                    contentDescription = "Capture thumbnail",
++                                    tint = Color.White
++                                )
++                            }
++                        }
++                        IconButton(
++                            onClick = {
++                                isLandscape = !isLandscape
++                                activity?.requestedOrientation = if (isLandscape) {
++                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
++                                } else {
++                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
++                                }
++                            }
++                        ) {
++                            Icon(
++                                imageVector = Icons.Filled.ScreenRotation,
++                                contentDescription = "Rotate screen",
++                                tint = Color.White
++                            )
++                        }
++                    }
++                }
++
++                PlayerControls(
++                    player = player,
++                    session = session,
++                    visible = chromeVisible,
++                    audioOnly = false,
++                    resizeMode = session.resizeMode,
++                    onCycleResizeMode = { session.resizeMode = session.resizeMode.next() },
++                    onInteraction = { chromeVisible = true },
++                    onLock = {
++                        locked = true
++                        chromeVisible = false
++                    }
++                )
++            }
++        }
++    }
++}
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..8904273
+index 0000000..e0996a5
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,462 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.annotation.SuppressLint
@@ -1573,6 +1848,15 @@ index 0000000..8904273
 +      return (document.title || '').trim();
 +    } catch(e) { return ''; }
 +  }
++  function getPageThumb() {
++    try {
++      var og = document.querySelector('meta[property="og:image"]') || document.querySelector('meta[name="twitter:image"]');
++      if (og && og.content && og.content.trim()) return og.content.trim();
++      var v = document.querySelector('video[poster]');
++      if (v && v.poster) return v.poster;
++      return '';
++    } catch(e) { return ''; }
++  }
 +  function report(u, lbl) {
 +    if (!u || typeof u !== 'string') return;
 +    if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) {
@@ -1586,7 +1870,7 @@ index 0000000..8904273
 +        low.indexOf('/get_file/') !== -1 ||
 +        low.indexOf('/manifest') !== -1 ||
 +        low.indexOf('/hls/') !== -1) {
-+      try { CloudVaultSniffer.onVideoUrl(u, lbl || '', window.location.href, getPageTitle()); } catch(e) {}
++      try { CloudVaultSniffer.onVideoUrl(u, lbl || '', window.location.href, getPageTitle(), getPageThumb()); } catch(e) {}
 +    }
 +  }
 +  function scanDom() {
@@ -1604,7 +1888,7 @@ index 0000000..8904273
 +      for (var k = 0; k < iframes.length; k++) {
 +        var isrc = iframes[k].src || iframes[k].getAttribute('data-src') || '';
 +        if (isrc && (isrc.indexOf('http://') === 0 || isrc.indexOf('https://') === 0)) {
-+          try { CloudVaultSniffer.onIframeUrl(isrc, window.location.href, getPageTitle()); } catch(e) {}
++          try { CloudVaultSniffer.onIframeUrl(isrc, window.location.href, getPageTitle(), getPageThumb()); } catch(e) {}
 +        }
 +      }
 +      var scripts = document.scripts || [];
@@ -1637,6 +1921,7 @@ index 0000000..8904273
 +    return origOpen.apply(this, arguments);
 +  };
 +  scanDom();
++  setTimeout(function() { try { var v = document.querySelector('video'); if (v && v.paused) { v.muted = true; v.play().catch(function(){}); } } catch(e) {} }, 1200);
 +  setInterval(scanDom, 1200);
 +})();
 +"""
@@ -1711,6 +1996,7 @@ index 0000000..8904273
 +    val snifferScope = remember(pageUrl) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 +    var webViewRef: WebView? = remember(pageUrl) { null }
 +    val latestPageTitle = remember(pageUrl) { AtomicReference<String?>(null) }
++    val latestThumbUrl = remember(pageUrl) { AtomicReference<String?>(null) }
 +
 +    DisposableEffect(pageUrl) {
 +        onDispose {
@@ -1782,7 +2068,8 @@ index 0000000..8904273
 +                                mimeHint = if (isHls) "application/x-mpegURL" else "video/mp4",
 +                                headers = headers,
 +                                label = label?.takeIf { it.isNotBlank() },
-+                                pageTitle = resolvedTitle
++                                pageTitle = resolvedTitle,
++                                thumbnailUrl = latestThumbUrl.get()
 +                            )
 +                        )
 +                    }
@@ -1849,14 +2136,16 @@ index 0000000..8904273
 +                addJavascriptInterface(
 +                    object {
 +                        @JavascriptInterface
-+                        fun onVideoUrl(videoUrl: String, label: String, currentPage: String, pageTitle: String) {
++                        fun onVideoUrl(videoUrl: String, label: String, currentPage: String, pageTitle: String, pageThumb: String) {
 +                            if (pageTitle.isNotBlank()) latestPageTitle.set(pageTitle.trim())
++                            if (pageThumb.isNotBlank()) latestThumbUrl.set(pageThumb.trim())
 +                            emitStream(videoUrl, currentPage, label, pageTitle)
 +                        }
 +
 +                        @JavascriptInterface
-+                        fun onIframeUrl(iframeUrl: String, currentPage: String, pageTitle: String) {
++                        fun onIframeUrl(iframeUrl: String, currentPage: String, pageTitle: String, pageThumb: String) {
 +                            if (pageTitle.isNotBlank()) latestPageTitle.set(pageTitle.trim())
++                            if (pageThumb.isNotBlank()) latestThumbUrl.set(pageThumb.trim())
 +                            val cleanIframe = iframeUrl.trim()
 +                            if (isNoiseOrAdUrl(cleanIframe)) return
 +                            val host = runCatching { android.net.Uri.parse(cleanIframe).host }.getOrNull()
@@ -1869,6 +2158,7 @@ index 0000000..8904273
 +                                val extracted = runCatching {
 +                                    AndroidYtDlpExtractor.extract(ctx.applicationContext, cleanIframe)
 +                                }.getOrNull() ?: return@launch
++                                if (!extracted.thumbnailUrl.isNullOrBlank()) latestThumbUrl.set(extracted.thumbnailUrl)
 +                                extracted.qualities.forEach { q ->
 +                                    emitStream(
 +                                        rawUrl = q.url,
@@ -1953,7 +2243,7 @@ index 0000000..8904273
 +        }
 +    )
 +}
-diff --git a/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
 new file mode 100644
 index 0000000..138b41b
 --- /dev/null
@@ -3217,17 +3507,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..73bf5c9 100644
+index f1acc86..160a39e 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.0"
++appVersion = "5.0.1"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "23"
++appVersionCode = "24"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -3506,7 +3796,7 @@ index 2be1e1b..6775144 100644
          this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES] = prefs.autoLockTimeoutMinutes
          this[PreferenceKeys.ENCRYPT_FILES] = prefs.encryptFiles
          this[PreferenceKeys.DELETE_AFTER_UPLOAD] = prefs.deleteAfterUpload
-diff --git a/intermediate/claude_audit_test/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt
 new file mode 100644
 index 0000000..0b29b93
 --- /dev/null
@@ -4740,7 +5030,7 @@ index bc7bc2c..d156962 100644
          } else {
              files { gallery = true }
          }
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
 new file mode 100644
 index 0000000..839b7e9
 --- /dev/null
@@ -4782,7 +5072,7 @@ index 0000000..839b7e9
 +    }
 +    queued
 +}
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
 new file mode 100644
 index 0000000..44dc918
 --- /dev/null
@@ -5325,7 +5615,7 @@ index d2464da..a392ccc 100644
                  Text(
                      text = Formatters.duration(duration),
                      style = MaterialTheme.typography.labelSmall,
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
 new file mode 100644
 index 0000000..bff1d0b
 --- /dev/null
@@ -5383,7 +5673,7 @@ index 0000000..bff1d0b
 +        }.getOrNull()
 +    }
 +}
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
 new file mode 100644
 index 0000000..3ef160f
 --- /dev/null
@@ -6896,15 +7186,16 @@ index 9d020f7..b133f24 100644
 +}
 +
  private val AVATAR_SIZE = 32.dp
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
-index 0000000..3db93e9
+index 0000000..1a31a0a
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
-@@ -0,0 +1,641 @@
+@@ -0,0 +1,790 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import androidx.compose.foundation.background
++import androidx.compose.foundation.border
 +import androidx.compose.foundation.clickable
 +import androidx.compose.foundation.horizontalScroll
 +import androidx.compose.foundation.layout.Arrangement
@@ -6918,12 +7209,13 @@ index 0000000..3db93e9
 +import androidx.compose.foundation.layout.heightIn
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.size
-+import androidx.compose.foundation.layout.width
 +import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
 +import androidx.compose.foundation.shape.RoundedCornerShape
 +import androidx.compose.foundation.verticalScroll
 +import androidx.compose.material.icons.Icons
 +import androidx.compose.material.icons.filled.Close
++import androidx.compose.material.icons.filled.PlayArrow
 +import androidx.compose.material3.Button
 +import androidx.compose.material3.CircularProgressIndicator
 +import androidx.compose.material3.FilterChip
@@ -6937,6 +7229,7 @@ index 0000000..3db93e9
 +import androidx.compose.material3.Text
 +import androidx.compose.material3.TextButton
 +import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
@@ -6944,9 +7237,11 @@ index 0000000..3db93e9
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.alpha
 +import androidx.compose.ui.draw.clip
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.layout.layout
 +import androidx.compose.ui.text.font.FontWeight
 +import androidx.compose.ui.text.style.TextOverflow
 +import androidx.compose.ui.unit.dp
@@ -6959,11 +7254,12 @@ index 0000000..3db93e9
 +import com.drdisagree.teledrive.domain.repository.FileRepository
 +import com.drdisagree.teledrive.domain.repository.TransferRepository
 +import com.drdisagree.teledrive.presentation.common.Formatters
++import com.drdisagree.teledrive.presentation.platform.LocalRemoteFullscreenPlayer
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoExtractor
-+import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoPreview
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoSniffer
 +import com.drdisagree.teledrive.presentation.platform.SniffedVideoStream
 +import kotlinx.coroutines.Job
++import kotlinx.coroutines.delay
 +import kotlinx.coroutines.launch
 +import org.koin.compose.koinInject
 +
@@ -6978,7 +7274,7 @@ index 0000000..3db93e9
 +    onSavedToPhone: (fileName: String) -> Unit
 +) {
 +    val scope = rememberCoroutineScope()
-+    val videoPreview = LocalRemoteVideoPreview.current
++    val fullscreenPlayer = LocalRemoteFullscreenPlayer.current
 +    val videoSniffer = LocalRemoteVideoSniffer.current
 +    val videoExtractor = LocalRemoteVideoExtractor.current
 +    val thumbnailStore = koinInject<ThumbnailStore>()
@@ -6986,19 +7282,25 @@ index 0000000..3db93e9
 +    var url by remember { mutableStateOf("") }
 +    var fileName by remember { mutableStateOf("") }
 +    var checking by remember { mutableStateOf(false) }
-+    var checkingStatus by remember { mutableStateOf("Checking video stream...") }
++    var checkingStatus by remember { mutableStateOf("Extracting video & qualities...") }
 +    var inspection by remember { mutableStateOf<RemoteUrlInspection.Ready?>(null) }
 +    var selectedQuality by remember { mutableStateOf<RemoteQualityOption?>(null) }
-+    var showSniffer by remember { mutableStateOf(false) }
-+    var snifferUrl by remember { mutableStateOf<String?>(null) }
++
++    // Hidden-by-default background sniffer state
++    var activeSnifferUrl by remember { mutableStateOf<String?>(null) }
++    var snifferVisible by remember { mutableStateOf(false) }
++    var snifferTimedOut by remember { mutableStateOf(false) }
 +    var sniffedStreams by remember { mutableStateOf<List<SniffedVideoStream>>(emptyList()) }
-+    var showPlayer by remember { mutableStateOf(false) }
++    var finalizingSniff by remember { mutableStateOf(false) }
++
++    var detectedThumbUrl by remember { mutableStateOf<String?>(null) }
 +    var customThumbBytes by remember { mutableStateOf<ByteArray?>(null) }
++    var openFullscreenPlayer by remember { mutableStateOf(false) }
 +    var progress by remember { mutableStateOf<RemoteUrlProgress?>(null) }
 +    var error by remember { mutableStateOf<String?>(null) }
 +    var activeJob by remember { mutableStateOf<Job?>(null) }
 +
-+    val busy = checking || progress != null
++    val busy = checking || finalizingSniff || progress != null
 +
 +    fun looksDirectMedia(u: String): Boolean {
 +        val clean = u.substringBefore('?').substringBefore('#').lowercase()
@@ -7006,26 +7308,130 @@ index 0000000..3db93e9
 +            clean.endsWith(".mov") || clean.endsWith(".m3u8") || clean.endsWith(".ts")
 +    }
 +
-+    fun inspectTarget(
-+        targetUrl: String,
-+        headers: Map<String, String> = emptyMap(),
-+        preferredTitle: String? = null,
-+        skipYtDlp: Boolean = false
-+    ) {
++    /**
++     * Converts detected streams directly into the 9xBuddy-style Result Card.
++     * NEVER routes back into WebView (eliminates white-screen freeze bug).
++     */
++    fun finalizeSniffedStreams(streams: List<SniffedVideoStream>, sourcePageUrl: String) {
++        if (streams.isEmpty() || finalizingSniff) return
++        finalizingSniff = true
++        checking = false
++        error = null
++        // Immediately stop/destroy WebView so background audio stops cleanly
++        activeSnifferUrl = null
++        snifferVisible = false
++        snifferTimedOut = false
++
++        activeJob = scope.launch {
++            val allOptions = mutableListOf<RemoteQualityOption>()
++            val hlsCandidates = streams.filter { it.isHls }
++            val mp4Candidates = streams.filter { !it.isHls }
++
++            // Expand HLS master playlists into 1080p / 720p / 480p options safely
++            for (s in hlsCandidates.take(2)) {
++                val resolved = RemoteUrlUploader.resolveSniffedStreamQualities(
++                    streamUrl = s.url,
++                    isHlsHint = true,
++                    headers = s.headers,
++                    fallbackLabel = s.label
++                )
++                allOptions += resolved
++            }
++            for ((idx, s) in mp4Candidates.withIndex()) {
++                allOptions += RemoteQualityOption(
++                    label = s.label?.takeIf { it.isNotBlank() } ?: if (mp4Candidates.size == 1) "MP4" else "MP4 ${idx + 1}",
++                    url = s.url,
++                    isHls = false,
++                    headers = s.headers
++                )
++            }
++
++            // Deduplicate by URL and sort highest resolution first
++            val deduped = allOptions
++                .distinctBy { it.url }
++                .sortedByDescending { opt ->
++                    Regex("""(\d+)p""").find(opt.label)?.groupValues?.get(1)?.toIntOrNull() ?: 0
++                }
++
++            val finalQualities = if (deduped.isNotEmpty()) {
++                deduped
++            } else {
++                val first = streams.first()
++                listOf(
++                    RemoteQualityOption(
++                        label = first.label ?: if (first.isHls) "Auto (HLS)" else "Original",
++                        url = first.url,
++                        isHls = first.isHls,
++                        headers = first.headers
++                    )
++                )
++            }
++
++            val first = finalQualities.first()
++            val bestTitle = fileName.trim().takeIf { it.isNotEmpty() }
++                ?: streams.firstNotNullOfOrNull { it.pageTitle }
++                ?: RemoteUrlUploader.deriveTitleFromUrlSlug(sourcePageUrl)
++                ?: "video_${System.currentTimeMillis()}"
++            val formattedName = RemoteUrlUploader.formatVideoTitleAsFileName(
++                bestTitle,
++                if (first.isHls) "ts" else "mp4"
++            )
++            val bestThumb = detectedThumbUrl
++                ?: streams.firstNotNullOfOrNull { it.thumbnailUrl }
++
++            if (fileName.isBlank()) fileName = formattedName
++            if (bestThumb != null) detectedThumbUrl = bestThumb
++
++            inspection = RemoteUrlInspection.Ready(
++                originalUrl = sourcePageUrl,
++                resolvedUrl = first.url,
++                fileName = formattedName,
++                contentType = if (first.isHls) "application/x-mpegURL" else "video/mp4",
++                sizeBytes = null,
++                isHls = first.isHls,
++                qualities = finalQualities,
++                thumbnailUrl = bestThumb
++            )
++            selectedQuality = first
++            finalizingSniff = false
++            activeJob = null
++        }
++    }
++
++    // Timeout watcher for hidden background sniffer (prompts user cleanly if site requires tap-to-play)
++    LaunchedEffect(activeSnifferUrl, snifferVisible, sniffedStreams.size) {
++        if (activeSnifferUrl != null && !snifferVisible && sniffedStreams.isEmpty()) {
++            snifferTimedOut = false
++            delay(9_000L)
++            if (activeSnifferUrl != null && !snifferVisible && sniffedStreams.isEmpty()) {
++                snifferTimedOut = true
++            }
++        }
++    }
++
++    fun inspectTarget(targetUrl: String) {
 +        if (targetUrl.isBlank()) return
++        val cleanUrl = targetUrl.trim()
 +        checking = true
 +        checkingStatus = "Extracting video & qualities..."
 +        error = null
 +        inspection = null
 +        selectedQuality = null
-+        showPlayer = false
++        activeSnifferUrl = null
++        snifferVisible = false
++        snifferTimedOut = false
++        sniffedStreams = emptyList()
++        finalizingSniff = false
++        customThumbBytes = null
++        detectedThumbUrl = null
++        openFullscreenPlayer = false
++
++        activeJob?.cancel()
 +        activeJob = scope.launch {
-+            val cleanUrl = targetUrl.trim()
 +            val explicitName = fileName.trim().takeIf { it.isNotEmpty() }
-+                ?: preferredTitle?.trim()?.takeIf { it.isNotEmpty() }
 +
 +            // Layer 1: Built-in yt-dlp extractor for webpage URLs
-+            if (!skipYtDlp && videoExtractor != null && !looksDirectMedia(cleanUrl)) {
++            if (videoExtractor != null && !looksDirectMedia(cleanUrl)) {
 +                val extracted = runCatching { videoExtractor(cleanUrl) }.getOrNull()
 +                if (extracted != null && extracted.qualities.isNotEmpty()) {
 +                    val bestTitle = explicitName
@@ -7037,6 +7443,7 @@ index 0000000..3db93e9
 +                        bestTitle,
 +                        if (first.isHls) "ts" else "mp4"
 +                    )
++                    detectedThumbUrl = extracted.thumbnailUrl
 +                    inspection = RemoteUrlInspection.Ready(
 +                        originalUrl = cleanUrl,
 +                        resolvedUrl = first.url,
@@ -7044,55 +7451,73 @@ index 0000000..3db93e9
 +                        contentType = if (first.isHls) "application/x-mpegURL" else "video/mp4",
 +                        sizeBytes = null,
 +                        isHls = first.isHls,
-+                        qualities = extracted.qualities
++                        qualities = extracted.qualities,
++                        thumbnailUrl = extracted.thumbnailUrl
 +                    )
 +                    selectedQuality = first
 +                    if (fileName.isBlank()) fileName = formattedName
-+                    showSniffer = false
-+                    showPlayer = true
 +                    checking = false
 +                    activeJob = null
 +                    return@launch
 +                }
 +            }
 +
-+            // Layer 2: Direct stream / HTML inspector
-+            checkingStatus = "Checking direct video stream..."
-+            when (val res = RemoteUrlUploader.inspectUrl(cleanUrl, explicitName, headers)) {
++            // Layer 2: Direct stream / lightweight HTML inspector
++            checkingStatus = "Checking video stream..."
++            when (val res = RemoteUrlUploader.inspectUrl(cleanUrl, explicitName)) {
 +                is RemoteUrlInspection.Ready -> {
++                    detectedThumbUrl = res.thumbnailUrl
 +                    inspection = res
 +                    selectedQuality = res.qualities.firstOrNull()
 +                    if (fileName.isBlank()) fileName = res.fileName
-+                    showSniffer = false
-+                    showPlayer = true
++                    checking = false
 +                }
 +                is RemoteUrlInspection.NeedsBrowserSniff -> {
 +                    if (fileName.isBlank() && !res.pageTitle.isNullOrBlank()) {
 +                        fileName = RemoteUrlUploader.formatVideoTitleAsFileName(res.pageTitle, "mp4")
 +                    }
-+                    snifferUrl = res.pageUrl
-+                    sniffedStreams = emptyList()
++                    if (!res.thumbnailUrl.isNullOrBlank()) {
++                        detectedThumbUrl = res.thumbnailUrl
++                    }
 +                    if (videoSniffer != null) {
-+                        // Automatically open Chrome-mode Browser Sniffer (Layer 3)
-+                        showSniffer = true
-+                        error = null
++                        // Layer 3: Start HIDDEN background sniffer (no ugly browser shown!)
++                        checking = false
++                        activeSnifferUrl = res.pageUrl
++                        snifferVisible = false
++                        snifferTimedOut = false
 +                    } else {
++                        checking = false
 +                        error = res.reason
 +                    }
 +                }
 +                is RemoteUrlInspection.Error -> {
++                    checking = false
 +                    error = res.message
 +                }
 +            }
-+            checking = false
 +            activeJob = null
 +        }
++    }
++
++    // Fullscreen Main CloudVault ExoPlayer launched directly from the 9xBuddy-style Thumbnail Play button
++    val activeInfo = inspection
++    val activeQuality = selectedQuality ?: activeInfo?.qualities?.firstOrNull()
++    if (openFullscreenPlayer && activeInfo != null && activeQuality != null && fullscreenPlayer != null) {
++        fullscreenPlayer(
++            activeInfo.qualities,
++            activeQuality,
++            fileName.ifBlank { activeInfo.fileName },
++            { chosen -> selectedQuality = chosen },
++            { bytes -> customThumbBytes = bytes },
++            { openFullscreenPlayer = false }
++        )
 +    }
 +
 +    Dialog(
 +        onDismissRequest = {
 +            if (!busy) {
 +                activeJob?.cancel()
++                activeSnifferUrl = null
 +                onDismiss()
 +            }
 +        },
@@ -7125,6 +7550,7 @@ index 0000000..3db93e9
 +                    IconButton(
 +                        onClick = {
 +                            activeJob?.cancel()
++                            activeSnifferUrl = null
 +                            if (progress != null) {
 +                                progress = null
 +                                activeJob = null
@@ -7144,25 +7570,21 @@ index 0000000..3db93e9
 +                        .verticalScroll(rememberScrollState()),
 +                    verticalArrangement = Arrangement.spacedBy(10.dp)
 +                ) {
-+                    Text(
-+                        text = "Paste any video link or webpage URL. Select quality, preview live, capture a thumbnail frame, then Save or Upload.",
-+                        style = MaterialTheme.typography.bodySmall,
-+                        color = MaterialTheme.colorScheme.onSurfaceVariant
-+                    )
-+
 +                    OutlinedTextField(
 +                        value = url,
 +                        onValueChange = {
 +                            url = it
 +                            inspection = null
 +                            selectedQuality = null
-+                            showPlayer = false
-+                            showSniffer = false
++                            activeSnifferUrl = null
++                            snifferVisible = false
++                            snifferTimedOut = false
 +                            sniffedStreams = emptyList()
 +                            customThumbBytes = null
++                            detectedThumbUrl = null
 +                            error = null
 +                        },
-+                        label = { Text("Video URL") },
++                        label = { Text("Paste Video Link") },
 +                        placeholder = { Text("https://example.com/video") },
 +                        singleLine = true,
 +                        enabled = !busy,
@@ -7179,236 +7601,248 @@ index 0000000..3db93e9
 +                        modifier = Modifier.fillMaxWidth()
 +                    )
 +
-+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                        Button(
-+                            enabled = url.isNotBlank() && !busy,
-+                            onClick = { inspectTarget(url.trim()) },
-+                            modifier = Modifier.weight(1f)
-+                        ) {
-+                            Text(if (checking) "Checking..." else "Check")
-+                        }
-+                        if (videoSniffer != null && url.isNotBlank() && !busy) {
-+                            OutlinedButton(
-+                                onClick = {
-+                                    snifferUrl = url.trim()
-+                                    sniffedStreams = emptyList()
-+                                    showSniffer = true
-+                                    error = null
-+                                }
-+                            ) {
-+                                Text("Browser")
++                    Button(
++                        enabled = url.isNotBlank() && !busy,
++                        onClick = { inspectTarget(url.trim()) },
++                        modifier = Modifier.fillMaxWidth()
++                    ) {
++                        Text(
++                            when {
++                                checking || finalizingSniff -> "Extracting..."
++                                activeSnifferUrl != null && !snifferVisible -> "Detecting video..."
++                                else -> "Check"
 +                            }
-+                        }
++                        )
 +                    }
 +
-+                    if (checking) {
++                    if (checking || finalizingSniff) {
 +                        Row(
 +                            verticalAlignment = Alignment.CenterVertically,
 +                            horizontalArrangement = Arrangement.spacedBy(10.dp)
 +                        ) {
-+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-+                            Text(checkingStatus, style = MaterialTheme.typography.bodySmall)
++                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
++                            Text(
++                                text = if (finalizingSniff) "Loading all video qualities..." else checkingStatus,
++                                style = MaterialTheme.typography.bodySmall
++                            )
 +                        }
 +                    }
 +
-+                    if (showSniffer && videoSniffer != null && snifferUrl != null) {
-+                        Text(
-+                            text = if (sniffedStreams.isEmpty()) {
-+                                "Tap Play inside the page below to detect video qualities:"
-+                            } else {
-+                                "Detected ${sniffedStreams.size} video stream(s). Tap the button below to load player:"
-+                            },
-+                            style = MaterialTheme.typography.labelSmall,
-+                            color = MaterialTheme.colorScheme.primary
-+                        )
-+                        Box(
-+                            modifier = Modifier
++                    // Background / Manual Sniffer host
++                    val sniffTarget = activeSnifferUrl
++                    if (sniffTarget != null && videoSniffer != null) {
++                        if (!snifferVisible) {
++                            Row(
++                                modifier = Modifier
++                                    .fillMaxWidth()
++                                    .clip(RoundedCornerShape(12.dp))
++                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
++                                    .padding(12.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.spacedBy(10.dp)
++                            ) {
++                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
++                                Column(modifier = Modifier.weight(1f)) {
++                                    Text(
++                                        text = if (snifferTimedOut) {
++                                            "This site requires tapping Play once."
++                                        } else {
++                                            "Extracting video in background..."
++                                        },
++                                        style = MaterialTheme.typography.bodySmall,
++                                        fontWeight = FontWeight.Medium
++                                    )
++                                    if (snifferTimedOut) {
++                                        Text(
++                                            text = "Tap 'Open page' to tap Play on the video.",
++                                            style = MaterialTheme.typography.labelSmall,
++                                            color = MaterialTheme.colorScheme.onSurfaceVariant
++                                        )
++                                    }
++                                }
++                                OutlinedButton(onClick = { snifferVisible = true }) {
++                                    Text("Open page")
++                                }
++                            }
++                        } else {
++                            Text(
++                                text = if (sniffedStreams.isEmpty()) {
++                                    "Tap Play on the video below — qualities will load automatically:"
++                                } else {
++                                    "Found ${sniffedStreams.size} stream(s) — tap below to load:"
++                                },
++                                style = MaterialTheme.typography.labelSmall,
++                                color = MaterialTheme.colorScheme.primary
++                            )
++                        }
++
++                        // Keep WebView active at real layout dimensions even when hidden (alpha 0, 0dp space)
++                        val webBoxModifier = if (snifferVisible) {
++                            Modifier
 +                                .fillMaxWidth()
-+                                .height(340.dp)
++                                .height(320.dp)
 +                                .clip(RoundedCornerShape(12.dp))
 +                                .background(Color.Black)
-+                        ) {
-+                            videoSniffer(snifferUrl!!, Modifier.fillMaxSize()) { found ->
++                        } else {
++                            Modifier
++                                .layout { measurable, _ ->
++                                    val p = measurable.measure(
++                                        androidx.compose.ui.unit.Constraints.fixed(360, 240)
++                                    )
++                                    layout(0, 0) { p.place(0, 0) }
++                                }
++                                .alpha(0f)
++                        }
++
++                        Box(modifier = webBoxModifier) {
++                            videoSniffer(sniffTarget, Modifier.fillMaxSize()) { found ->
 +                                if (fileName.isBlank() && !found.pageTitle.isNullOrBlank()) {
 +                                    fileName = RemoteUrlUploader.formatVideoTitleAsFileName(found.pageTitle, "mp4")
 +                                }
++                                if (detectedThumbUrl == null && !found.thumbnailUrl.isNullOrBlank()) {
++                                    detectedThumbUrl = found.thumbnailUrl
++                                }
 +                                if (sniffedStreams.none { it.url == found.url }) {
-+                                    sniffedStreams = sniffedStreams + found
++                                    val updated = sniffedStreams + found
++                                    sniffedStreams = updated
++                                    // In hidden background mode, auto-load the 9xBuddy Result Card immediately!
++                                    if (!snifferVisible && !finalizingSniff) {
++                                        finalizeSniffedStreams(updated, sniffTarget)
++                                    }
 +                                }
 +                            }
-+                            if (sniffedStreams.isNotEmpty()) {
++                            if (snifferVisible && sniffedStreams.isNotEmpty()) {
 +                                Button(
-+                                    onClick = {
-+                                        val bestTitle = fileName.trim().takeIf { it.isNotEmpty() }
-+                                            ?: sniffedStreams.firstNotNullOfOrNull { it.pageTitle }
-+                                            ?: snifferUrl?.let { RemoteUrlUploader.deriveTitleFromUrlSlug(it) }
-+                                        val hlsMaster = sniffedStreams.firstOrNull { it.isHls }
-+                                        if (hlsMaster != null) {
-+                                            inspectTarget(hlsMaster.url, hlsMaster.headers, bestTitle, skipYtDlp = true)
-+                                        } else if (sniffedStreams.size == 1) {
-+                                            val s = sniffedStreams.first()
-+                                            inspectTarget(s.url, s.headers, bestTitle, skipYtDlp = true)
-+                                        } else {
-+                                            val qualities = sniffedStreams.mapIndexed { idx, s ->
-+                                                RemoteQualityOption(
-+                                                    label = s.label ?: "Stream ${idx + 1}",
-+                                                    url = s.url,
-+                                                    isHls = s.isHls,
-+                                                    headers = s.headers
-+                                                )
-+                                            }
-+                                            val first = qualities.first()
-+                                            val resolvedName = RemoteUrlUploader.formatVideoTitleAsFileName(
-+                                                bestTitle ?: "video_${System.currentTimeMillis()}",
-+                                                if (first.isHls) "ts" else "mp4"
-+                                            )
-+                                            if (fileName.isBlank()) fileName = resolvedName
-+                                            inspection = RemoteUrlInspection.Ready(
-+                                                originalUrl = snifferUrl ?: first.url,
-+                                                resolvedUrl = first.url,
-+                                                fileName = resolvedName,
-+                                                contentType = if (first.isHls) "application/x-mpegURL" else "video/mp4",
-+                                                sizeBytes = null,
-+                                                isHls = first.isHls,
-+                                                qualities = qualities
-+                                            )
-+                                            selectedQuality = first
-+                                            showSniffer = false
-+                                            showPlayer = true
-+                                        }
-+                                    },
++                                    onClick = { finalizeSniffedStreams(sniffedStreams, sniffTarget) },
 +                                    modifier = Modifier
 +                                        .align(Alignment.BottomCenter)
 +                                        .padding(10.dp)
 +                                ) {
 +                                    Text(
-+                                        if (sniffedStreams.size == 1) "1 video found · Show Qualities"
-+                                        else "${sniffedStreams.size} videos found · Show Qualities"
++                                        if (sniffedStreams.size == 1) "Load Video & Qualities"
++                                        else "Load ${sniffedStreams.size} Qualities"
 +                                    )
 +                                }
 +                            }
 +                        }
 +                    }
 +
++                    // 9xBuddy-Style Clean Video Result Card
 +                    inspection?.let { info ->
 +                        val current = selectedQuality ?: info.qualities.first()
++                        val displayTitle = fileName.ifBlank { info.fileName }
 +                        Column(
 +                            modifier = Modifier
 +                                .fillMaxWidth()
-+                                .clip(RoundedCornerShape(14.dp))
++                                .clip(RoundedCornerShape(16.dp))
 +                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-+                                .padding(10.dp),
-+                            verticalArrangement = Arrangement.spacedBy(8.dp)
++                                .padding(12.dp),
++                            verticalArrangement = Arrangement.spacedBy(10.dp)
 +                        ) {
++                            // 16:9 Official/Custom Thumbnail with centered Play button -> Direct Main CloudVault ExoPlayer
++                            Box(
++                                modifier = Modifier
++                                    .fillMaxWidth()
++                                    .aspectRatio(16f / 9f)
++                                    .clip(RoundedCornerShape(12.dp))
++                                    .background(Color.Black)
++                                    .clickable { openFullscreenPlayer = true },
++                                contentAlignment = Alignment.Center
++                            ) {
++                                val thumbModel: Any? = customThumbBytes ?: info.thumbnailUrl ?: detectedThumbUrl
++                                if (thumbModel != null) {
++                                    AsyncImage(
++                                        model = thumbModel,
++                                        contentDescription = displayTitle,
++                                        contentScale = ContentScale.Crop,
++                                        modifier = Modifier.fillMaxSize()
++                                    )
++                                    Box(
++                                        modifier = Modifier
++                                            .fillMaxSize()
++                                            .background(Color.Black.copy(alpha = 0.25f))
++                                    )
++                                }
++                                Box(
++                                    modifier = Modifier
++                                        .size(58.dp)
++                                        .clip(CircleShape)
++                                        .background(Color.Black.copy(alpha = 0.68f))
++                                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
++                                    contentAlignment = Alignment.Center
++                                ) {
++                                    Icon(
++                                        imageVector = Icons.Filled.PlayArrow,
++                                        contentDescription = "Play in CloudVault Player",
++                                        tint = Color.White,
++                                        modifier = Modifier.size(34.dp)
++                                    )
++                                }
++                                Text(
++                                    text = "Tap to play · Switch quality or capture frame inside",
++                                    color = Color.White.copy(alpha = 0.92f),
++                                    style = MaterialTheme.typography.labelSmall,
++                                    modifier = Modifier
++                                        .align(Alignment.BottomCenter)
++                                        .padding(bottom = 8.dp)
++                                        .clip(RoundedCornerShape(8.dp))
++                                        .background(Color.Black.copy(alpha = 0.55f))
++                                        .padding(horizontal = 8.dp, vertical = 3.dp)
++                                )
++                            }
++
 +                            Text(
-+                                text = fileName.ifBlank { info.fileName },
++                                text = displayTitle,
 +                                style = MaterialTheme.typography.bodyMedium,
 +                                fontWeight = FontWeight.SemiBold,
 +                                maxLines = 2,
 +                                overflow = TextOverflow.Ellipsis
 +                            )
-+                            Text(
-+                                text = buildString {
-+                                    append(if (current.isHls) "HLS Video" else "Video")
-+                                    info.sizeBytes?.let {
-+                                        append(" · ")
-+                                        append(Formatters.bytes(it))
-+                                    }
-+                                },
-+                                style = MaterialTheme.typography.labelSmall,
-+                                color = MaterialTheme.colorScheme.onSurfaceVariant
-+                            )
 +
-+                            if (info.qualities.size > 1) {
++                            // Clean Quality Picker Chips
++                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
++                                Text(
++                                    text = "Select Quality (${info.qualities.size} available)",
++                                    style = MaterialTheme.typography.labelSmall,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant
++                                )
 +                                Row(
 +                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
 +                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
 +                                ) {
 +                                    info.qualities.forEach { q ->
++                                        val tag = if (q.isHls) "${q.label} · HLS" else q.label
 +                                        FilterChip(
 +                                            selected = q.url == current.url,
-+                                            onClick = {
-+                                                selectedQuality = q
-+                                                showPlayer = true
-+                                            },
-+                                            label = { Text(q.label) }
++                                            onClick = { selectedQuality = q },
++                                            label = { Text(tag) }
 +                                        )
 +                                    }
 +                                }
 +                            }
 +
-+                            if (videoPreview != null) {
-+                                Box(
-+                                    modifier = Modifier
-+                                        .fillMaxWidth()
-+                                        .aspectRatio(16f / 9f)
-+                                        .clip(RoundedCornerShape(12.dp))
-+                                        .background(Color.Black),
-+                                    contentAlignment = Alignment.Center
++                            // Thumbnail Status Row
++                            if (customThumbBytes != null) {
++                                Row(
++                                    modifier = Modifier.fillMaxWidth(),
++                                    horizontalArrangement = Arrangement.SpaceBetween,
++                                    verticalAlignment = Alignment.CenterVertically
 +                                ) {
-+                                    if (showPlayer) {
-+                                        videoPreview(
-+                                            current.url,
-+                                            fileName.ifBlank { info.fileName },
-+                                            current.headers,
-+                                            Modifier.fillMaxSize()
-+                                        ) { bytes ->
-+                                            customThumbBytes = bytes
-+                                        }
-+                                    } else {
-+                                        Text(
-+                                            text = "Tap to play preview",
-+                                            color = Color.White,
-+                                            modifier = Modifier.clickable { showPlayer = true }
-+                                        )
-+                                    }
-+                                }
-+
-+                                val captured = customThumbBytes
-+                                if (captured != null) {
-+                                    Row(
-+                                        modifier = Modifier
-+                                            .fillMaxWidth()
-+                                            .clip(RoundedCornerShape(10.dp))
-+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
-+                                            .padding(8.dp),
-+                                        verticalAlignment = Alignment.CenterVertically,
-+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-+                                    ) {
-+                                        AsyncImage(
-+                                            model = captured,
-+                                            contentDescription = "Captured thumbnail",
-+                                            contentScale = ContentScale.Crop,
-+                                            modifier = Modifier
-+                                                .width(84.dp)
-+                                                .height(48.dp)
-+                                                .clip(RoundedCornerShape(6.dp))
-+                                                .background(Color.Black)
-+                                        )
-+                                        Column(modifier = Modifier.weight(1f)) {
-+                                            Text(
-+                                                text = "Selected Thumbnail",
-+                                                style = MaterialTheme.typography.labelMedium,
-+                                                fontWeight = FontWeight.SemiBold,
-+                                                color = MaterialTheme.colorScheme.primary
-+                                            )
-+                                            Text(
-+                                                text = "Will be applied on Upload",
-+                                                style = MaterialTheme.typography.labelSmall,
-+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-+                                            )
-+                                        }
-+                                        TextButton(onClick = { customThumbBytes = null }) {
-+                                            Text("Clear")
-+                                        }
-+                                    }
-+                                } else {
 +                                    Text(
-+                                        text = "Tip: Tap the camera icon on the player to capture any frame as thumbnail.",
++                                        text = "Custom video frame selected as thumbnail",
 +                                        style = MaterialTheme.typography.labelSmall,
-+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
++                                        color = MaterialTheme.colorScheme.primary
 +                                    )
++                                    TextButton(onClick = { customThumbBytes = null }) {
++                                        Text("Reset")
++                                    }
 +                                }
++                            } else if (info.thumbnailUrl != null || detectedThumbUrl != null) {
++                                Text(
++                                    text = "Auto thumbnail ready · Tap Play → Camera to pick a custom frame",
++                                    style = MaterialTheme.typography.labelSmall,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant
++                                )
 +                            }
 +                        }
 +                    }
@@ -7457,6 +7891,7 @@ index 0000000..3db93e9
 +                    TextButton(
 +                        onClick = {
 +                            activeJob?.cancel()
++                            activeSnifferUrl = null
 +                            if (progress != null) {
 +                                progress = null
 +                                activeJob = null
@@ -7472,7 +7907,7 @@ index 0000000..3db93e9
 +                            enabled = !busy,
 +                            onClick = {
 +                                error = null
-+                                showPlayer = false
++                                openFullscreenPlayer = false
 +                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Saving to phone")
 +                                activeJob = scope.launch {
 +                                    when (
@@ -7505,9 +7940,13 @@ index 0000000..3db93e9
 +                            enabled = !busy,
 +                            onClick = {
 +                                error = null
-+                                showPlayer = false
++                                openFullscreenPlayer = false
 +                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Downloading video")
 +                                activeJob = scope.launch {
++                                    val thumbForUpload = customThumbBytes
++                                        ?: (ready.thumbnailUrl ?: detectedThumbUrl)?.let { tUrl ->
++                                            RemoteUrlUploader.downloadThumbnailBytes(tUrl, chosen.headers)
++                                        }
 +                                    when (
 +                                        val res = RemoteUrlUploader.downloadAndQueue(
 +                                            option = chosen,
@@ -7517,7 +7956,7 @@ index 0000000..3db93e9
 +                                            transferRepository = transferRepository,
 +                                            onProgress = { progress = it },
 +                                            thumbnailStore = thumbnailStore,
-+                                            customThumbnailBytes = customThumbBytes
++                                            customThumbnailBytes = thumbForUpload
 +                                        )
 +                                    ) {
 +                                        is RemoteUrlResult.Queued -> {
@@ -7543,12 +7982,12 @@ index 0000000..3db93e9
 +        }
 +    }
 +}
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..7488124
+index 0000000..fdc4648
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
-@@ -0,0 +1,782 @@
+@@ -0,0 +1,875 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import com.drdisagree.teledrive.core.common.AppResult
@@ -7593,13 +8032,15 @@ index 0000000..7488124
 +        val contentType: String?,
 +        val sizeBytes: Long?,
 +        val isHls: Boolean,
-+        val qualities: List<RemoteQualityOption>
++        val qualities: List<RemoteQualityOption>,
++        val thumbnailUrl: String? = null
 +    ) : RemoteUrlInspection
 +
 +    data class NeedsBrowserSniff(
 +        val pageUrl: String,
 +        val reason: String,
-+        val pageTitle: String? = null
++        val pageTitle: String? = null,
++        val thumbnailUrl: String? = null
 +    ) : RemoteUrlInspection
 +
 +    data class Error(val message: String) : RemoteUrlInspection
@@ -7683,6 +8124,7 @@ index 0000000..7488124
 +                        runCatching { htmlConn.disconnect() }
 +                    }
 +                    val pageTitle = extractTitleFromHtml(resolvedUrl, html)
++                    val pageThumb = extractThumbnailFromHtml(resolvedUrl, html)
 +                    val preferredName = customFileName?.trim()?.takeIf { it.isNotEmpty() } ?: pageTitle
 +                    val extracted = extractVideoFromHtml(resolvedUrl, html)
 +                    if (extracted != null && !isImageExtension(extracted)) {
@@ -7691,13 +8133,14 @@ index 0000000..7488124
 +                        }
 +                        val subResult = inspectUrl(extracted, preferredName, subHeaders)
 +                        if (subResult is RemoteUrlInspection.Ready) {
-+                            return@withContext subResult
++                            return@withContext subResult.copy(thumbnailUrl = subResult.thumbnailUrl ?: pageThumb)
 +                        }
 +                    }
 +                    return@withContext RemoteUrlInspection.NeedsBrowserSniff(
 +                        pageUrl = resolvedUrl,
-+                        reason = "Loading page in built-in browser to detect video streams...",
-+                        pageTitle = pageTitle
++                        reason = "Extracting video stream in background...",
++                        pageTitle = pageTitle,
++                        thumbnailUrl = pageThumb
 +                    )
 +                }
 +
@@ -7744,6 +8187,95 @@ index 0000000..7488124
 +        } catch (e: Exception) {
 +            RemoteUrlInspection.Error(e.message ?: "Could not inspect video link")
 +        }
++    }
++
++    /**
++     * Resolves an already-detected stream URL into quality options without ever bouncing back to WebView.
++     * Parses HLS master playlists (#EXTM3U + #EXT-X-STREAM-INF) regardless of server Content-Type.
++     */
++    suspend fun resolveSniffedStreamQualities(
++        streamUrl: String,
++        isHlsHint: Boolean,
++        headers: Map<String, String> = emptyMap(),
++        fallbackLabel: String? = null
++    ): List<RemoteQualityOption> = withContext(Dispatchers.IO) {
++        val clean = streamUrl.trim()
++        val fallback = listOf(
++            RemoteQualityOption(
++                label = fallbackLabel?.takeIf { it.isNotBlank() }
++                    ?: if (isHlsHint) "Auto (HLS)" else "Original",
++                url = clean,
++                isHls = isHlsHint,
++                headers = headers
++            )
++        )
++        if (!isHlsHint && !clean.lowercase().contains(".m3u8")) {
++            return@withContext fallback
++        }
++        runCatching {
++            val validated = openValidatedConnection(clean, "GET", null, null, headers)
++            val conn = validated.connection
++            try {
++                val body = readBoundedText(conn, MAX_PLAYLIST_BYTES)
++                if (body.contains("#EXTM3U") && body.contains("#EXT-X-STREAM-INF")) {
++                    val parsed = parseHlsMasterPlaylist(validated.finalUrl, body)
++                        .map { it.copy(headers = headers) }
++                    if (parsed.isNotEmpty()) return@withContext parsed
++                }
++            } finally {
++                runCatching { conn.disconnect() }
++            }
++        }
++        fallback
++    }
++
++    /** Downloads a remote thumbnail image (max 3 MB, SSRF-checked) for automatic upload thumbnails. */
++    suspend fun downloadThumbnailBytes(
++        thumbnailUrl: String,
++        headers: Map<String, String> = emptyMap()
++    ): ByteArray? = withContext(Dispatchers.IO) {
++        runCatching {
++            val validated = openValidatedConnection(thumbnailUrl.trim(), "GET", null, null, headers)
++            val conn = validated.connection
++            try {
++                if (conn.responseCode !in 200..299) return@withContext null
++                val maxBytes = 3 * 1024 * 1024
++                val out = java.io.ByteArrayOutputStream()
++                val buf = ByteArray(8192)
++                var total = 0
++                conn.inputStream.use { input ->
++                    while (total < maxBytes) {
++                        val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
++                        if (read == -1) break
++                        out.write(buf, 0, read)
++                        total += read
++                    }
++                }
++                out.toByteArray().takeIf { it.size >= 256 }
++            } finally {
++                runCatching { conn.disconnect() }
++            }
++        }.getOrNull()
++    }
++
++    private fun extractThumbnailFromHtml(baseUrl: String, html: String): String? {
++        val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return null
++        val patterns = listOf(
++            Regex("<meta[^>]+property=[\"']og:image(?::secure_url|:url)?[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:image(?::secure_url|:url)?[\"']", RegexOption.IGNORE_CASE),
++            Regex("<meta[^>]+name=[\"']twitter:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<video[^>]+poster=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
++        )
++        for (rx in patterns) {
++            val match = rx.find(html)?.groupValues?.getOrNull(1)?.replace("&amp;", "&")?.trim()
++            if (!match.isNullOrBlank()) {
++                val resolved = runCatching { baseUri.resolve(match).toString() }.getOrNull()
++                if (resolved != null && (resolved.startsWith("http://", true) || resolved.startsWith("https://", true))) {
++                    return resolved
++                }
++            }
++        }
++        return null
 +    }
 +
 +    suspend fun downloadAndQueue(
@@ -8694,7 +9226,7 @@ index ddf2881..64d46d4 100644
      val wifiOnly: Boolean = false,
      val finishing: Boolean = false
  )
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt
 new file mode 100644
 index 0000000..22fd2a7
 --- /dev/null
@@ -8735,7 +9267,7 @@ index 0d87251..cfd82bd 100644
  }
  
  val LocalMultiFilePicker = staticCompositionLocalOf<MultiFilePicker> {
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
 new file mode 100644
 index 0000000..cea2a03
 --- /dev/null
@@ -8747,7 +9279,7 @@ index 0000000..cea2a03
 +
 +/** Triggers a crisp, short tactile tick (Vibrator EFFECT_TICK on Android). */
 +val LocalHapticTick = staticCompositionLocalOf<() -> Unit> { {} }
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt
 new file mode 100644
 index 0000000..28f351b
 --- /dev/null
@@ -8767,17 +9299,18 @@ index 0000000..28f351b
 +typealias RemoteVideoExtractor = suspend (url: String) -> ExtractedVideoResult?
 +
 +val LocalRemoteVideoExtractor = staticCompositionLocalOf<RemoteVideoExtractor?> { null }
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
 new file mode 100644
-index 0000000..9e593eb
+index 0000000..e6d7358
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,27 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.staticCompositionLocalOf
 +import androidx.compose.ui.Modifier
++import com.drdisagree.teledrive.presentation.home.RemoteQualityOption
 +
 +typealias RemoteVideoPreviewComposable = @Composable (
 +    url: String,
@@ -8787,13 +9320,24 @@ index 0000000..9e593eb
 +    onCaptureThumbnail: ((ByteArray) -> Unit)?
 +) -> Unit
 +
++typealias RemoteFullscreenPlayerComposable = @Composable (
++    qualities: List<RemoteQualityOption>,
++    selectedQuality: RemoteQualityOption,
++    title: String,
++    onSelectQuality: (RemoteQualityOption) -> Unit,
++    onCaptureThumbnail: ((ByteArray) -> Unit)?,
++    onDismiss: () -> Unit
++) -> Unit
++
 +val LocalRemoteVideoPreview = staticCompositionLocalOf<RemoteVideoPreviewComposable?> { null }
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
++
++val LocalRemoteFullscreenPlayer = staticCompositionLocalOf<RemoteFullscreenPlayerComposable?> { null }
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..61472c4
+index 0000000..dfde721
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import androidx.compose.runtime.Composable
@@ -8806,7 +9350,8 @@ index 0000000..61472c4
 +    val mimeHint: String? = null,
 +    val headers: Map<String, String> = emptyMap(),
 +    val label: String? = null,
-+    val pageTitle: String? = null
++    val pageTitle: String? = null,
++    val thumbnailUrl: String? = null
 +)
 +
 +typealias RemoteVideoSnifferComposable = @Composable (
@@ -10026,7 +10571,7 @@ index 2dfad09..968ce36 100644
                  itemsIndexed(
                      state.rows,
                      key = { _, row -> row.key }
-diff --git a/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
+diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 new file mode 100644
 index 0000000..1e2ec10
 --- /dev/null
