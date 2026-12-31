@@ -47,7 +47,7 @@ index 0f21f30..7e4e2aa 100644
 +-dontwarn com.fasterxml.jackson.**
 +-dontwarn org.apache.commons.**
 diff --git a/android/src/main/AndroidManifest.xml b/android/src/main/AndroidManifest.xml
-index a78c520..1412f23 100644
+index a78c520..f1529fd 100644
 --- a/android/src/main/AndroidManifest.xml
 +++ b/android/src/main/AndroidManifest.xml
 @@ -6,10 +6,11 @@
@@ -63,7 +63,7 @@ index a78c520..1412f23 100644
      <uses-permission android:name="android.permission.USE_BIOMETRIC" />
      <uses-permission
          android:name="android.permission.READ_EXTERNAL_STORAGE"
-@@ -40,6 +41,7 @@
+@@ -40,11 +41,13 @@
      <application
          android:name=".TeleDriveApplication"
          android:allowBackup="false"
@@ -71,6 +71,31 @@ index a78c520..1412f23 100644
          android:banner="@drawable/tv_banner"
          android:dataExtractionRules="@xml/data_extraction_rules"
          android:enableOnBackInvokedCallback="true"
+         android:fullBackupContent="@xml/backup_rules"
+-        android:icon="@mipmap/ic_launcher"
++        android:icon="@mipmap/ic_launcher_sunset"
++        android:roundIcon="@mipmap/ic_launcher_sunset"
+         android:label="@string/app_name"
+         android:requestLegacyExternalStorage="true"
+         android:supportsRtl="true"
+@@ -80,7 +83,7 @@
+ 
+         <activity-alias
+             android:name=".presentation.LauncherIconClassic"
+-            android:enabled="true"
++            android:enabled="false"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher"
+             android:roundIcon="@mipmap/ic_launcher_round"
+@@ -197,7 +200,7 @@
+ 
+         <activity-alias
+             android:name=".presentation.LauncherIconSunset"
+-            android:enabled="false"
++            android:enabled="true"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher_sunset"
+             android:roundIcon="@mipmap/ic_launcher_sunset"
 diff --git a/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt b/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
 index b634380..bd1d837 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/TeleDriveApplication.kt
@@ -120,7 +145,7 @@ index b634380..bd1d837 100644
              transferRepository.recoverOrphanedTransfers()
              fileRepository.sweepImportOrphans()
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-index badbaba..e1c5d91 100644
+index badbaba..cac8b8f 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 @@ -105,7 +105,7 @@ class AndroidThumbnailStore(
@@ -132,7 +157,32 @@ index badbaba..e1c5d91 100644
      }
  
      private suspend fun streamedThumbnail(fileId: String): ByteArray? {
-@@ -192,16 +192,130 @@ class AndroidThumbnailStore(
+@@ -143,6 +143,10 @@ class AndroidThumbnailStore(
+ 
+     private suspend fun generate(fileId: String): ByteArray? {
+         val entity = fileDao.byId(fileId) ?: return null
++        val customIconBytes = entity.iconFileId?.let { fetchIconBytes(entity, it) }
++        if (customIconBytes != null) {
++            return save(fileId, customIconBytes)
++        }
+         val bitmap = entity.localPath?.let { path ->
+             val file = File(path)
+             when {
+@@ -155,12 +159,7 @@ class AndroidThumbnailStore(
+         val jpegBytes = if (bitmap != null) {
+             toJpeg(bitmap)
+         } else {
+-            val iconFileId = entity.iconFileId
+-            if (iconFileId != null) {
+-                fetchIconBytes(entity, iconFileId) ?: fetchRemoteThumbnail(entity)
+-            } else {
+-                fetchRemoteThumbnail(entity)
+-            }
++            fetchRemoteThumbnail(entity)
+         } ?: return null
+         return save(fileId, jpegBytes)
+     }
+@@ -192,16 +191,130 @@ class AndroidThumbnailStore(
      private suspend fun hasThumbnail(fileId: String): Boolean =
          thumbnailDao.byFileId(fileId)?.let { File(it.path).exists() } == true
  
@@ -265,7 +315,7 @@ index badbaba..e1c5d91 100644
      private fun scaledToFit(frame: Bitmap, maxEdge: Int = MAX_DIMENSION): Bitmap {
          val longest = maxOf(frame.width, frame.height)
          if (longest <= maxEdge) return frame
-@@ -216,6 +330,17 @@ class AndroidThumbnailStore(
+@@ -216,6 +329,17 @@ class AndroidThumbnailStore(
          return scaled
      }
  
@@ -773,7 +823,7 @@ index 0000000..8a53679
 +    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..624b463 100644
+index 3c038e8..b9c31d7 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 @@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
@@ -824,7 +874,16 @@ index 3c038e8..624b463 100644
          }
      }
  
-@@ -237,6 +244,14 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -208,7 +215,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+     }
+     val appIcon: @Composable (Modifier) -> Unit = { modifier ->
+         AsyncImage(
+-            model = R.mipmap.ic_launcher,
++            model = R.mipmap.ic_launcher_sunset,
+             contentDescription = null,
+             modifier = modifier
+         )
+@@ -237,6 +244,15 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          LocalPlatformScreens provides AndroidPlatformScreens,
          LocalPlatformCapabilities provides capabilities,
          LocalLauncherIconOptions provides AndroidLauncherIconOptions.takeUnless { capabilities.usesRemoteControl },
@@ -833,6 +892,7 @@ index 3c038e8..624b463 100644
 +        LocalHapticTick provides { performCrispHapticTick(context) },
 +        LocalAppUpdateInstaller provides { apkUrl, ver, onProg -> AndroidAppUpdateInstaller.downloadAndInstall(context, apkUrl, ver, onProg) },
 +        LocalYtDlpUpdater provides { AndroidYtDlpExtractor.updateYtDlp(context) },
++        LocalYtDlpVersionProvider provides { AndroidYtDlpExtractor.getInstalledVersion(context) },
 +        LocalRemoteVideoExtractor provides { targetUrl -> AndroidYtDlpExtractor.extract(context, targetUrl) },
 +        LocalRemoteVideoSniffer provides { pageUrl, mod, onFound -> AndroidRemoteVideoSniffer(pageUrl, mod, onFound) },
 +        LocalLocalVideoThumbPicker provides { filePath, mod, onReady -> AndroidLocalVideoThumbPicker(filePath, mod, onReady) },
@@ -1927,10 +1987,10 @@ index 0000000..a0dff0a
 +}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..e0996a5
+index 0000000..2d3f3b1
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,510 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.annotation.SuppressLint
@@ -1979,7 +2039,7 @@ index 0000000..e0996a5
 +    RegexOption.IGNORE_CASE
 +)
 +
-+private const val MAX_BG_PROBES_PER_PAGE = 35
++private const val MAX_BG_PROBES_PER_PAGE = 80
 +private const val MAX_IFRAME_YTDLP_PER_PAGE = 4
 +
 +private const val SNIFFER_JS_HOOK = """
@@ -1989,6 +2049,7 @@ index 0000000..e0996a5
 +    return;
 +  }
 +  window.__cvHooked = true;
++  try { window.open = function() { return null; }; } catch(e) {}
 +  function getPageTitle() {
 +    try {
 +      var og = document.querySelector('meta[property="og:title"]');
@@ -2121,11 +2182,22 @@ index 0000000..e0996a5
 +    return VIDEO_PATH_HINT_REGEX.containsMatchIn(lower)
 +}
 +
++private fun rootDomainOf(hostRaw: String?): String {
++    val host = hostRaw?.trim()?.lowercase()?.removePrefix("www.") ?: return ""
++    val parts = host.split('.').filter { it.isNotBlank() }
++    return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host
++}
++
 +private fun isCandidateForHeaderProbe(url: String): Boolean {
 +    val lower = url.lowercase()
 +    if (isNoiseOrAdUrl(lower)) return false
 +    if (STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(lower)) return false
-+    if (lower.endsWith(".ts") || lower.endsWith(".m4s") || lower.endsWith(".html") || lower.endsWith(".htm")) return false
++    val pathPart = lower.substringBefore('?').substringBefore('#')
++    if (pathPart.endsWith(".ts") || pathPart.endsWith(".m4s") || pathPart.endsWith(".html") ||
++        pathPart.endsWith(".htm") || pathPart.endsWith(".json") || pathPart.endsWith(".xml") ||
++        pathPart.endsWith(".txt") || pathPart.endsWith(".map")) return false
++    if (lower.contains("favicon") || lower.contains("analytics") || lower.contains("beacon") ||
++        lower.contains("/collect") || lower.contains("manifest.json")) return false
 +    return true
 +}
 +
@@ -2169,6 +2241,8 @@ index 0000000..e0996a5
 +                settings.javaScriptEnabled = true
 +                settings.domStorageEnabled = true
 +                settings.mediaPlaybackRequiresUserGesture = false
++                settings.javaScriptCanOpenWindowsAutomatically = false
++                settings.setSupportMultipleWindows(false)
 +                settings.allowFileAccess = false
 +                settings.allowContentAccess = false
 +                settings.setGeolocationEnabled(false)
@@ -2326,7 +2400,27 @@ index 0000000..e0996a5
 +                    "CloudVaultSniffer"
 +                )
 +
++                val pageRootDomain = rootDomainOf(runCatching { android.net.Uri.parse(pageUrl).host }.getOrNull())
++
++                setOnTouchListener { v, event ->
++                    if (event?.action == android.view.MotionEvent.ACTION_UP) {
++                        // Reset probe budget on user Play tap so freshly triggered video streams are always caught
++                        probeCounter.set(0)
++                        probed.clear()
++                        mainHandler.postDelayed({ runCatching { (v as? WebView)?.evaluateJavascript(SNIFFER_JS_HOOK, null) } }, 700L)
++                        mainHandler.postDelayed({ runCatching { (v as? WebView)?.evaluateJavascript(SNIFFER_JS_HOOK, null) } }, 1900L)
++                    }
++                    false
++                }
++
 +                webChromeClient = object : WebChromeClient() {
++                    override fun onCreateWindow(
++                        view: WebView?,
++                        isDialog: Boolean,
++                        isUserGesture: Boolean,
++                        resultMsg: android.os.Message?
++                    ): Boolean = false
++
 +                    override fun onReceivedTitle(view: WebView?, title: String?) {
 +                        super.onReceivedTitle(view, title)
 +                        if (!title.isNullOrBlank() && !title.startsWith("http", ignoreCase = true)) {
@@ -2339,8 +2433,22 @@ index 0000000..e0996a5
 +                        view: WebView?,
 +                        request: WebResourceRequest?
 +                    ): Boolean {
-+                        val scheme = request?.url?.scheme?.lowercase()
-+                        return scheme != "http" && scheme != "https"
++                        val targetUri = request?.url ?: return true
++                        val scheme = targetUri.scheme?.lowercase()
++                        if (scheme != "http" && scheme != "https") return true
++                        val full = targetUri.toString()
++                        if (looksLikeSniffableVideo(full)) {
++                            emitStream(full, pageUrl, null, latestPageTitle.get(), request.requestHeaders ?: emptyMap())
++                            return true
++                        }
++                        if (isNoiseOrAdUrl(full)) return true
++                        val targetRoot = rootDomainOf(targetUri.host)
++                        // Block popup ad redirects to unrelated external domains on main frame
++                        if (request.isForMainFrame && pageRootDomain.isNotBlank() &&
++                            targetRoot.isNotBlank() && targetRoot != pageRootDomain) {
++                            return true
++                        }
++                        return false
 +                    }
 +
 +                    override fun onPageFinished(view: WebView?, url: String?) {
@@ -2395,10 +2503,10 @@ index 0000000..e0996a5
 +}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
 new file mode 100644
-index 0000000..834c901
+index 0000000..f254eeb
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,206 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.Context
@@ -2435,19 +2543,45 @@ index 0000000..834c901
 +        }
 +    }
 +
++    suspend fun getInstalledVersion(context: Context): String? = withContext(Dispatchers.IO) {
++        if (!ensureInitialized(context)) return@withContext null
++        runCatching {
++            YoutubeDL.getInstance().version(context.applicationContext)
++                ?.trim()
++                ?.takeIf { it.isNotBlank() }
++        }.getOrNull()
++    }
++
 +    suspend fun updateYtDlp(context: Context): Result<String> = withContext(Dispatchers.IO) {
 +        runCatching {
 +            if (!ensureInitialized(context)) {
 +                error("Could not initialize yt-dlp")
 +            }
++            val before = runCatching {
++                YoutubeDL.getInstance().version(context.applicationContext)?.trim()?.takeIf { it.isNotBlank() }
++            }.getOrNull()
 +            val status = YoutubeDL.getInstance().updateYoutubeDL(
 +                context.applicationContext,
 +                YoutubeDL.UpdateChannel.STABLE
 +            )
++            val after = runCatching {
++                YoutubeDL.getInstance().version(context.applicationContext)?.trim()?.takeIf { it.isNotBlank() }
++            }.getOrNull()
 +            when (status) {
-+                YoutubeDL.UpdateStatus.DONE -> "Updated to latest yt-dlp"
-+                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp is already up to date"
-+                else -> "yt-dlp update checked"
++                YoutubeDL.UpdateStatus.DONE -> when {
++                    !before.isNullOrBlank() && !after.isNullOrBlank() && before != after ->
++                        "Updated yt-dlp: $before -> $after"
++                    !after.isNullOrBlank() -> "Updated yt-dlp to $after"
++                    else -> "Updated to latest yt-dlp"
++                }
++                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> {
++                    val ver = after ?: before
++                    if (!ver.isNullOrBlank()) "Already up to date ($ver)" else "yt-dlp is already up to date"
++                }
++                else -> {
++                    val ver = after ?: before
++                    if (!ver.isNullOrBlank()) "yt-dlp version: $ver" else "yt-dlp update checked"
++                }
 +            }
 +        }
 +    }
@@ -2579,6 +2713,28 @@ index 0000000..834c901
 +        return map
 +    }
 +}
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/LauncherIconSwitcher.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/LauncherIconSwitcher.kt
+index df1f15f..abf4896 100644
+--- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/LauncherIconSwitcher.kt
++++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/LauncherIconSwitcher.kt
+@@ -13,7 +13,7 @@ object LauncherIconSwitcher {
+         get() = LauncherIcon.entries.filter { it != LauncherIcon.MONET || supportsMonet }
+ 
+     fun apply(context: Context, icon: LauncherIcon) {
+-        val target = if (icon in supportedIcons) icon else LauncherIcon.CLASSIC
++        val target = if (icon in supportedIcons) icon else LauncherIcon.SUNSET
+         val packageManager = context.packageManager
+         val ordered = listOf(target) + LauncherIcon.entries.filter { it != target }
+         ordered.forEach { entry ->
+@@ -24,7 +24,7 @@ object LauncherIconSwitcher {
+                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+             }
+             val current = when (val state = packageManager.getComponentEnabledSetting(component)) {
+-                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> if (entry == LauncherIcon.CLASSIC) {
++                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> if (entry == LauncherIcon.SUNSET) {
+                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                 } else {
+                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt
 index 640472e..0e47972 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/MediaPlayer.kt
@@ -3674,17 +3830,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..0961f08 100644
+index f1acc86..1aadb69 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.3"
++appVersion = "5.0.4"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "26"
++appVersionCode = "27"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -4001,7 +4157,7 @@ index 0000000..0b29b93
 +    private const val MEGABYTE = 1024L * 1024
 +}
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt
-index d76f355..be3a082 100644
+index d76f355..7c914d3 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/UserPreferences.kt
 @@ -5,12 +5,14 @@ data class UserPreferences(
@@ -4037,9 +4193,10 @@ index d76f355..be3a082 100644
 -    val theme: AppTheme = AppTheme.SYSTEM,
 +    val theme: AppTheme = AppTheme.DARK,
      val language: AppLanguage = AppLanguage.SYSTEM,
-     val launcherIcon: LauncherIcon = LauncherIcon.CLASSIC,
+-    val launcherIcon: LauncherIcon = LauncherIcon.CLASSIC,
 -    val themeColor: ThemeColor? = null,
-+    val themeColor: ThemeColor? = ThemeColor.BLUE,
++    val launcherIcon: LauncherIcon = LauncherIcon.SUNSET,
++    val themeColor: ThemeColor? = ThemeColor.PINK,
      val themeStyle: ThemeStyle = ThemeStyle.VIBRANT,
      val pureBlack: Boolean = false,
      val liquidGlass: Boolean = false,
@@ -4315,6 +4472,47 @@ index 864c76f..daaf8bb 100644
          val elapsedMinutes = backgroundedAt?.let {
              (System.nanoTime() / 1_000_000 - it) / 60_000
          }
+diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt
+index b38d63d..1fbd324 100644
+--- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt
++++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt
+@@ -72,6 +72,36 @@ class PreviewUploader(
+         replacedIcon?.takeIf { it != icon }?.let { release(chatId, it) }
+     }
+ 
++    suspend fun attachCustomThumbnail(fileId: String, imageBytes: ByteArray): Boolean {
++        val entity = fileDao.byId(fileId) ?: return false
++        val chatId = entity.chatId ?: return false
++        val messageId = entity.messageId ?: return false
++        if (chatId == 0L || messageId == 0L) return false
++        val oldIcon = entity.iconFileId
++        val tempFile = File(stagingDir(), "custom-thumb-${UUID.randomUUID()}.jpg")
++        return try {
++            tempFile.writeBytes(imageBytes)
++            val newIcon = upload(chatId, entity.isEncrypted, tempFile.absolutePath) ?: return false
++            fileDao.setIconFileId(fileId, newIcon)
++            val updated = fileDao.byId(fileId)
++            val published = updated?.let { manifestPublisher.publish(it) }
++            if (published !is AppResult.Success) {
++                fileDao.setIconFileId(fileId, oldIcon)
++                deleteMessage(chatId, newIcon)
++                false
++            } else {
++                oldIcon?.takeIf { it != newIcon }?.let { release(chatId, it) }
++                true
++            }
++        } catch (cancelled: CancellationException) {
++            throw cancelled
++        } catch (_: Throwable) {
++            false
++        } finally {
++            tempFile.delete()
++        }
++    }
++
+     suspend fun release(chatId: Long, iconFileId: String) {
+         if (fileDao.iconReferences(listOf(iconFileId)).isNotEmpty()) return
+         deleteMessage(chatId, iconFileId)
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/TransferExecutor.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/TransferExecutor.kt
 index e5f2a06..57ce1ce 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/TransferExecutor.kt
@@ -5419,7 +5617,7 @@ index 0000000..44dc918
 +    }
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
-index a8d802a..2b0de78 100644
+index a8d802a..c1fc66a 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 @@ -1,18 +1,42 @@
@@ -5465,12 +5663,13 @@ index a8d802a..2b0de78 100644
  import androidx.compose.ui.semantics.Role
  import org.jetbrains.compose.resources.stringResource
  import androidx.compose.ui.text.font.FontFamily
-@@ -40,10 +64,21 @@ import com.drdisagree.teledrive.resources.info_sha256
+@@ -40,10 +64,22 @@ import com.drdisagree.teledrive.resources.info_sha256
  import com.drdisagree.teledrive.resources.info_size
  import com.drdisagree.teledrive.resources.info_type
  import com.drdisagree.teledrive.resources.info_yes
 +import com.drdisagree.teledrive.core.media.ThumbnailMemoryCache
 +import com.drdisagree.teledrive.core.media.ThumbnailStore
++import com.drdisagree.teledrive.core.transfer.PreviewUploader
 +import com.drdisagree.teledrive.presentation.platform.LocalLocalVideoThumbPicker
 +import com.drdisagree.teledrive.presentation.platform.LocalVideoThumbController
  import com.drdisagree.teledrive.domain.model.BackupState
@@ -5487,13 +5686,14 @@ index a8d802a..2b0de78 100644
  
  @OptIn(ExperimentalMaterial3Api::class)
  @Composable
-@@ -137,6 +172,113 @@ fun FileInfoSheet(
+@@ -137,6 +173,130 @@ fun FileInfoSheet(
                      )
                  }
  
 +                if (file.mimeType.startsWith("video/", ignoreCase = true)) {
 +                    val thumbnailStore = koinInject<ThumbnailStore>()
 +                    val thumbnailMemoryCache = koinInject<ThumbnailMemoryCache>()
++                    val previewUploader = koinInject<PreviewUploader>()
 +                    val imagePicker = LocalImagePicker.current
 +                    val scope = rememberCoroutineScope()
 +                    var thumbBusy by remember { mutableStateOf(false) }
@@ -5533,15 +5733,23 @@ index a8d802a..2b0de78 100644
 +                                                    thumbBusy = true
 +                                                    thumbStatus = null
 +                                                    scope.launch {
-+                                                        val ok = runCatching {
-+                                                            val bytes = withContext(Dispatchers.IO) {
-+                                                                File(result.path).readBytes()
-+                                                            }
++                                                        val bytes = runCatching {
++                                                            withContext(Dispatchers.IO) { File(result.path).readBytes() }
++                                                        }.getOrNull()
++                                                        val ok = bytes != null && runCatching {
 +                                                            thumbnailStore.replaceCustomThumbnail(file.id, bytes)
 +                                                        }.getOrDefault(false)
-+                                                        if (ok) {
++                                                        if (ok && bytes != null) {
 +                                                            thumbnailMemoryCache.remove(file.id)
-+                                                            thumbStatus = "Thumbnail updated."
++                                                            val synced = runCatching {
++                                                                val uploadBytes = thumbnailStore.thumbnailBytes(file.id) ?: bytes
++                                                                previewUploader.attachCustomThumbnail(file.id, uploadBytes)
++                                                            }.getOrDefault(false)
++                                                            thumbStatus = if (synced) {
++                                                                "Thumbnail updated & synced to Telegram."
++                                                            } else {
++                                                                "Thumbnail updated locally."
++                                                            }
 +                                                        } else {
 +                                                            thumbStatus = "Could not update thumbnail."
 +                                                        }
@@ -5587,7 +5795,15 @@ index a8d802a..2b0de78 100644
 +                                    }.getOrDefault(false)
 +                                    if (ok) {
 +                                        thumbnailMemoryCache.remove(file.id)
-+                                        thumbStatus = "Thumbnail updated from video frame."
++                                        val synced = runCatching {
++                                            val uploadBytes = thumbnailStore.thumbnailBytes(file.id) ?: bytes
++                                            previewUploader.attachCustomThumbnail(file.id, uploadBytes)
++                                        }.getOrDefault(false)
++                                        thumbStatus = if (synced) {
++                                            "Thumbnail updated & synced to Telegram."
++                                        } else {
++                                            "Thumbnail updated from video frame."
++                                        }
 +                                    } else {
 +                                        thumbStatus = "Could not save selected frame."
 +                                    }
@@ -5601,7 +5817,7 @@ index a8d802a..2b0de78 100644
                  Spacer(Modifier.height(24.dp))
              }
          }
-@@ -186,3 +328,202 @@ private fun InfoRow(
+@@ -186,3 +346,202 @@ private fun InfoRow(
          )
      }
  }
@@ -5805,13 +6021,16 @@ index a8d802a..2b0de78 100644
 +    )
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileThumbnail.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileThumbnail.kt
-index d2464da..a392ccc 100644
+index d2464da..8eb3174 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileThumbnail.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileThumbnail.kt
-@@ -23,8 +23,10 @@ import androidx.compose.ui.Modifier
+@@ -22,24 +22,51 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
  import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.text.font.FontWeight
  import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
 +import androidx.lifecycle.compose.collectAsStateWithLifecycle
  import coil3.compose.AsyncImage
  import com.drdisagree.teledrive.core.media.ThumbnailModel
@@ -5819,13 +6038,36 @@ index d2464da..a392ccc 100644
  import com.drdisagree.teledrive.core.media.ThumbnailSupport
  import com.drdisagree.teledrive.domain.model.DriveFile
  import com.drdisagree.teledrive.domain.model.FileCategory
-@@ -35,11 +37,14 @@ fun FileThumbnail(
+ import com.drdisagree.teledrive.presentation.common.Formatters
+ 
++@Composable
++fun DriveFile.videoResolutionBadge(): String? {
++    if (category != FileCategory.VIDEO) return null
++    val w = width ?: return null
++    val h = height ?: return null
++    if (w <= 0 || h <= 0) return null
++    val shortSide = minOf(w, h)
++    return when {
++        shortSide >= 2100 -> "4K"
++        shortSide >= 1400 -> "2K"
++        shortSide >= 1000 -> "1080p"
++        shortSide >= 700 -> "720p"
++        shortSide >= 460 -> "480p"
++        shortSide >= 340 -> "360p"
++        shortSide >= 220 -> "240p"
++        else -> "${shortSide}p"
++    }
++}
++
+ @Composable
+ fun FileThumbnail(
      file: DriveFile,
      modifier: Modifier = Modifier,
      contentScale: ContentScale = ContentScale.Crop,
 -    contentDescription: String? = file.name
 +    contentDescription: String? = file.name,
-+    showDurationBadge: Boolean = true
++    showDurationBadge: Boolean = true,
++    showResolutionBadge: Boolean = true
  ) {
      // Text can carry one too: a note holding a link previews as that link.
      val supportsThumbnail = ThumbnailSupport.supports(file.name, file.mimeType)
@@ -5836,7 +6078,7 @@ index d2464da..a392ccc 100644
  
      BoxWithConstraints(
          modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
-@@ -51,7 +56,7 @@ fun FileThumbnail(
+@@ -51,7 +78,7 @@ fun FileThumbnail(
  
          if (supportsThumbnail && (file.hasLocalCopy || file.hasRemoteCopy) && !failed) {
              AsyncImage(
@@ -5845,11 +6087,28 @@ index d2464da..a392ccc 100644
                  contentDescription = contentDescription,
                  modifier = Modifier.fillMaxSize(),
                  contentScale = contentScale,
-@@ -88,7 +93,7 @@ fun FileThumbnail(
+@@ -88,7 +115,24 @@ fun FileThumbnail(
                      tint = Color.White
                  )
              }
 -            file.durationMs?.takeIf { it > 0 && showDuration }?.let { duration ->
++            file.videoResolutionBadge()?.takeIf { showResolutionBadge && shortestSide >= 64.dp }?.let { resLabel ->
++                Text(
++                    text = resLabel,
++                    fontSize = 9.sp,
++                    fontWeight = FontWeight.Bold,
++                    lineHeight = 11.sp,
++                    color = MaterialTheme.colorScheme.onPrimary,
++                    modifier = Modifier
++                        .align(Alignment.TopStart)
++                        .padding(4.dp)
++                        .background(
++                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
++                            shape = RoundedCornerShape(4.dp)
++                        )
++                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
++                )
++            }
 +            file.durationMs?.takeIf { it > 0 && showDuration && showDurationBadge }?.let { duration ->
                  Text(
                      text = Formatters.duration(duration),
@@ -6794,10 +7053,18 @@ index 06e66b7..a8be346 100644
  
      fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-index 9d020f7..b133f24 100644
+index 9d020f7..597eb67 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-@@ -21,12 +21,39 @@ import androidx.compose.foundation.layout.padding
+@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.aspectRatio
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+@@ -21,12 +22,41 @@ import androidx.compose.foundation.layout.padding
  import androidx.compose.foundation.layout.size
  import androidx.compose.foundation.layout.width
  import androidx.compose.foundation.lazy.LazyColumn
@@ -6808,6 +7075,8 @@ index 9d020f7..b133f24 100644
 +import androidx.compose.material.icons.filled.Cloud
 +import androidx.compose.material.icons.filled.Image
 +import androidx.compose.material.icons.filled.MusicNote
++import androidx.compose.material.icons.automirrored.filled.ViewList
++import androidx.compose.material.icons.filled.GridView
 +import androidx.compose.material.icons.filled.PlayArrow
 +import androidx.compose.material.icons.outlined.CloudDone
 +import androidx.compose.ui.graphics.Brush
@@ -6837,7 +7106,15 @@ index 9d020f7..b133f24 100644
  import androidx.compose.material3.Button
  import androidx.compose.material3.ExperimentalMaterial3Api
  import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-@@ -65,7 +92,6 @@ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+@@ -42,6 +72,7 @@ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+@@ -65,7 +96,6 @@ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
  import com.drdisagree.teledrive.presentation.components.ConnectionDot
  import com.drdisagree.teledrive.presentation.components.DriveAvatarSwitcher
  import com.drdisagree.teledrive.presentation.components.EmptyState
@@ -6845,7 +7122,7 @@ index 9d020f7..b133f24 100644
  import com.drdisagree.teledrive.presentation.components.FolderGlyph
  import com.drdisagree.teledrive.presentation.components.HorizontalScrollbar
  import com.drdisagree.teledrive.presentation.components.IconTooltip
-@@ -103,6 +129,13 @@ import com.drdisagree.teledrive.resources.home_section_recent
+@@ -103,6 +133,13 @@ import com.drdisagree.teledrive.resources.home_section_recent
  import com.drdisagree.teledrive.resources.home_section_storage
  import com.drdisagree.teledrive.resources.home_see_all
  import org.jetbrains.compose.resources.stringResource
@@ -6859,7 +7136,7 @@ index 9d020f7..b133f24 100644
  import org.koin.compose.viewmodel.koinViewModel
  
  @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@@ -168,6 +201,33 @@ fun HomeScreen(
+@@ -168,6 +205,33 @@ fun HomeScreen(
      }
  
      val snackbarHostState = remember { SnackbarHostState() }
@@ -6893,7 +7170,7 @@ index 9d020f7..b133f24 100644
      val status = rememberConnectionStatus(
          offline = state.offline,
          connection = state.connection,
-@@ -177,65 +237,7 @@ fun HomeScreen(
+@@ -177,65 +241,7 @@ fun HomeScreen(
      CollectSnackbarMessages(viewModel.messages, snackbarHostState)
  
      GlassScaffold(
@@ -6960,7 +7237,7 @@ index 9d020f7..b133f24 100644
      ) { padding ->
          if (state.loading) {
              HomeSkeleton(
-@@ -261,6 +263,33 @@ fun HomeScreen(
+@@ -261,6 +267,33 @@ fun HomeScreen(
                  ),
                  verticalArrangement = Arrangement.spacedBy(16.dp)
              ) {
@@ -6994,7 +7271,7 @@ index 9d020f7..b133f24 100644
                  if (state.missingPermissions.isNotEmpty()) {
                      item(key = "permissions") {
                          Column(Modifier.animateItem()) {
-@@ -275,22 +304,9 @@ fun HomeScreen(
+@@ -275,22 +308,9 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7020,7 +7297,7 @@ index 9d020f7..b133f24 100644
                      }
                  }
                  if (pendingSync.visible) {
-@@ -300,119 +316,89 @@ fun HomeScreen(
+@@ -300,119 +320,135 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7109,6 +7386,16 @@ index 9d020f7..b133f24 100644
                  }
                  if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
                      item(key = "recent") {
++                        var recentGridMode by rememberSaveable { mutableStateOf(false) }
++                        val openRecent: (DriveFile) -> Unit = { file ->
++                            onOpenFile(
++                                file.id,
++                                PreviewSequence(
++                                    sortField = FileSortField.DATE_ADDED,
++                                    sortDirection = SortDirection.DESCENDING
++                                )
++                            )
++                        }
                          Column(Modifier.animateItem()) {
 -                            SectionHeader(stringResource(Res.string.home_section_recent))
 -                            Spacer(Modifier.height(8.dp))
@@ -7126,7 +7413,21 @@ index 9d020f7..b133f24 100644
 -                                            state.recentFiles.size,
 -                                            label = stringResource(Res.string.home_section_recent)
 -                                        )
--                                ) {
++                            Row(
++                                modifier = Modifier.fillMaxWidth(),
++                                verticalAlignment = Alignment.CenterVertically
++                            ) {
++                                Box(modifier = Modifier.weight(1f)) {
++                                    SectionHeader(
++                                        title = stringResource(Res.string.home_section_recent),
++                                        actionLabel = stringResource(Res.string.home_see_all),
++                                        onAction = onOpenAllFiles
++                                    )
++                                }
++                                IconButton(
++                                    onClick = { recentGridMode = !recentGridMode },
++                                    modifier = Modifier.size(34.dp)
+                                 ) {
 -                                    itemsIndexed(state.recentFiles, key = { _, it -> it.id }) { index, file ->
 -                                        Column(
 -                                            modifier = Modifier
@@ -7144,7 +7445,26 @@ index 9d020f7..b133f24 100644
 -                                                    )
 -                                                }
 -                                                .padding(6.dp)
--                                        ) {
++                                    Icon(
++                                        imageVector = if (recentGridMode) {
++                                            Icons.AutoMirrored.Filled.ViewList
++                                        } else {
++                                            Icons.Filled.GridView
++                                        },
++                                        contentDescription = if (recentGridMode) "Switch to list view" else "Switch to grid view",
++                                        tint = MaterialTheme.colorScheme.primary,
++                                        modifier = Modifier.size(20.dp)
++                                    )
++                                }
++                            }
++                            Spacer(Modifier.height(10.dp))
++                            if (recentGridMode) {
++                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                                    state.recentFiles.take(6).chunked(2).forEach { pair ->
++                                        Row(
++                                            modifier = Modifier.fillMaxWidth(),
++                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                         ) {
 -                                            FileThumbnail(
 -                                                file = file,
 -                                                contentDescription = null,
@@ -7159,32 +7479,33 @@ index 9d020f7..b133f24 100644
 -                                                maxLines = 1,
 -                                                overflow = TextOverflow.Ellipsis,
 -                                                modifier = Modifier.padding(horizontal = 2.dp)
-+                            SectionHeader(
-+                                title = stringResource(Res.string.home_section_recent),
-+                                actionLabel = stringResource(Res.string.home_see_all),
-+                                onAction = onOpenAllFiles
-+                            )
-+                            Spacer(Modifier.height(10.dp))
-+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-+                                state.recentFiles.take(6).forEach { file ->
-+                                    HomeRecentRow(
-+                                        file = file,
-+                                        onClick = {
-+                                            onOpenFile(
-+                                                file.id,
-+                                                PreviewSequence(
-+                                                    sortField = FileSortField.DATE_ADDED,
-+                                                    sortDirection = SortDirection.DESCENDING
+-                                            )
++                                            pair.forEach { file ->
++                                                HomeRecentGridCard(
++                                                    file = file,
++                                                    onClick = { openRecent(file) },
++                                                    modifier = Modifier.weight(1f)
 +                                                )
-                                             )
++                                            }
++                                            if (pair.size == 1) {
++                                                Spacer(modifier = Modifier.weight(1f))
++                                            }
                                          }
--                                    }
-+                                    )
+                                     }
                                  }
 -                                HorizontalScrollbar(
 -                                    recentState,
 -                                    Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp)
 -                                )
++                            } else {
++                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                                    state.recentFiles.take(6).forEach { file ->
++                                        HomeRecentRow(
++                                            file = file,
++                                            onClick = { openRecent(file) }
++                                        )
++                                    }
++                                }
                              }
                          }
                      }
@@ -7208,7 +7529,7 @@ index 9d020f7..b133f24 100644
                  if (state.totalFiles == 0 && !state.rebuilding && state.favoriteFolders.isEmpty()) {
                      item(key = "empty") {
                          Column(Modifier.animateItem()) {
-@@ -426,23 +412,347 @@ fun HomeScreen(
+@@ -426,23 +462,392 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7528,6 +7849,51 @@ index 9d020f7..b133f24 100644
 +}
 +
 +@Composable
++private fun HomeRecentGridCard(
++    file: DriveFile,
++    onClick: () -> Unit,
++    modifier: Modifier = Modifier
++) {
++    val shape = RoundedCornerShape(16.dp)
++    Column(
++        modifier = modifier
++            .clip(shape)
++            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f))
++            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
++            .clickable(role = Role.Button, onClick = onClick)
++    ) {
++        FileThumbnail(
++            file = file,
++            showDurationBadge = true,
++            showResolutionBadge = true,
++            modifier = Modifier
++                .fillMaxWidth()
++                .aspectRatio(16f / 10f)
++        )
++        Column(
++            modifier = Modifier
++                .fillMaxWidth()
++                .padding(horizontal = 10.dp, vertical = 8.dp)
++        ) {
++            Text(
++                text = file.name,
++                style = MaterialTheme.typography.bodyMedium,
++                fontWeight = FontWeight.SemiBold,
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis
++            )
++            Text(
++                text = Formatters.bytes(file.sizeBytes),
++                style = MaterialTheme.typography.labelSmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis
++            )
++        }
++    }
++}
++
++@Composable
 +private fun HomeTransferCard(count: Int, progress: TransferProgress, onClick: () -> Unit) {
 +    val shape = RoundedCornerShape(16.dp)
 +    Column(
@@ -7571,10 +7937,10 @@ index 9d020f7..b133f24 100644
  private val AVATAR_SIZE = 32.dp
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
-index 0000000..a75f93f
+index 0000000..b565a03
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
-@@ -0,0 +1,866 @@
+@@ -0,0 +1,874 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import androidx.compose.foundation.background
@@ -7806,11 +8172,11 @@ index 0000000..a75f93f
 +        }
 +    }
 +
-+    // Timeout watcher for hidden background sniffer (prompts user cleanly if site requires tap-to-play)
++    // Gentle hint watcher (never stops background extraction; lets slow sites finish naturally)
 +    LaunchedEffect(activeSnifferUrl, snifferVisible, sniffedStreams.size) {
 +        if (activeSnifferUrl != null && !snifferVisible && sniffedStreams.isEmpty()) {
 +            snifferTimedOut = false
-+            delay(9_000L)
++            delay(25_000L)
 +            if (activeSnifferUrl != null && !snifferVisible && sniffedStreams.isEmpty()) {
 +                snifferTimedOut = true
 +            }
@@ -8055,7 +8421,7 @@ index 0000000..a75f93f
 +                                Column(modifier = Modifier.weight(1f)) {
 +                                    Text(
 +                                        text = if (snifferTimedOut) {
-+                                            "This site requires tapping Play once."
++                                            "Still extracting... site may be slow or need Play tap."
 +                                        } else {
 +                                            "Extracting video in background..."
 +                                        },
@@ -8064,7 +8430,7 @@ index 0000000..a75f93f
 +                                    )
 +                                    if (snifferTimedOut) {
 +                                        Text(
-+                                            text = "Tap 'Open page' to tap Play on the video.",
++                                            text = "Keep waiting, or tap 'Open page' to tap Play once.",
 +                                            style = MaterialTheme.typography.labelSmall,
 +                                            color = MaterialTheme.colorScheme.onSurfaceVariant
 +                                        )
@@ -8075,15 +8441,23 @@ index 0000000..a75f93f
 +                                }
 +                            }
 +                        } else {
-+                            Text(
-+                                text = if (sniffedStreams.isEmpty()) {
-+                                    "Tap Play on the video below — qualities will load automatically:"
-+                                } else {
-+                                    "Found ${sniffedStreams.size} stream(s) — tap below to load:"
-+                                },
-+                                style = MaterialTheme.typography.labelSmall,
-+                                color = MaterialTheme.colorScheme.primary
-+                            )
++                            if (sniffedStreams.isNotEmpty()) {
++                                Button(
++                                    onClick = { finalizeSniffedStreams(sniffedStreams, sniffTarget) },
++                                    modifier = Modifier.fillMaxWidth()
++                                ) {
++                                    Text(
++                                        if (sniffedStreams.size == 1) "Video Detected — Load Qualities"
++                                        else "Detected ${sniffedStreams.size} Streams — Load Qualities"
++                                    )
++                                }
++                            } else {
++                                Text(
++                                    text = "Tap Play on the video below — popups are blocked automatically:",
++                                    style = MaterialTheme.typography.labelSmall,
++                                    color = MaterialTheme.colorScheme.primary
++                                )
++                            }
 +                        }
 +
 +                        // Keep WebView active at real layout dimensions even when hidden (alpha 0, 0dp space)
@@ -9829,10 +10203,10 @@ index 0d87251..cfd82bd 100644
  val LocalMultiFilePicker = staticCompositionLocalOf<MultiFilePicker> {
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
 new file mode 100644
-index 0000000..215045f
+index 0000000..51eb654
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,18 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import androidx.compose.runtime.staticCompositionLocalOf
@@ -9844,10 +10218,13 @@ index 0000000..215045f
 +) -> Result<Unit>
 +
 +typealias YtDlpUpdater = suspend () -> Result<String>
++typealias YtDlpVersionProvider = suspend () -> String?
 +
 +val LocalAppUpdateInstaller = staticCompositionLocalOf<AppUpdateInstaller?> { null }
 +
 +val LocalYtDlpUpdater = staticCompositionLocalOf<YtDlpUpdater?> { null }
++
++val LocalYtDlpVersionProvider = staticCompositionLocalOf<YtDlpVersionProvider?> { null }
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
 new file mode 100644
 index 0000000..cea2a03
@@ -10536,7 +10913,7 @@ index a348e21..8b6e681 100644
      return buildList {
          if (folderId != null && !selectedFile.isArchived) {
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt
-index eff21c1..ab57931 100644
+index eff21c1..5897220 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt
 @@ -8,10 +8,9 @@ import androidx.compose.foundation.layout.height
@@ -10551,7 +10928,7 @@ index eff21c1..ab57931 100644
  import androidx.compose.material.icons.filled.Update
  import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
  import androidx.compose.material3.LoadingIndicator
-@@ -19,44 +18,51 @@ import androidx.compose.material3.MaterialTheme
+@@ -19,44 +18,63 @@ import androidx.compose.material3.MaterialTheme
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.getValue
@@ -10571,7 +10948,11 @@ index eff21c1..ab57931 100644
 +import com.drdisagree.teledrive.presentation.platform.LocalAppIcon
 +import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 +import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.LaunchedEffect
 +import com.drdisagree.teledrive.presentation.platform.LocalYtDlpUpdater
++import com.drdisagree.teledrive.presentation.platform.LocalYtDlpVersionProvider
  import com.drdisagree.teledrive.resources.Res
  import com.drdisagree.teledrive.resources.about_auto_check
  import com.drdisagree.teledrive.resources.about_auto_check_summary
@@ -10603,34 +10984,50 @@ index eff21c1..ab57931 100644
  fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
      val urlOpener = LocalUrlOpener.current
 +    val ytDlpUpdater = LocalYtDlpUpdater.current
++    val ytDlpVersionProvider = LocalYtDlpVersionProvider.current
 +    val scope = rememberCoroutineScope()
      val updateState by viewModel.updateState.collectAsStateWithLifecycle()
      val checking = updateState is UpdateState.Checking
  
 +    var updatingYtDlp by remember { mutableStateOf(false) }
-+    var ytDlpStatus by remember { mutableStateOf("Keep built-in video extractor up to date") }
++    var installedYtDlpVersion by remember { mutableStateOf<String?>(null) }
++    var ytDlpDialogMessage by remember { mutableStateOf<String?>(null) }
++
++    LaunchedEffect(ytDlpVersionProvider) {
++        if (ytDlpVersionProvider != null) {
++            installedYtDlpVersion = runCatching { ytDlpVersionProvider() }.getOrNull()
++        }
++    }
 +
      Column(
          horizontalAlignment = Alignment.CenterHorizontally,
          verticalArrangement = Arrangement.spacedBy(8.dp),
-@@ -109,6 +115,30 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+@@ -109,6 +127,38 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
                  } else null
              )
          }
 +        if (ytDlpUpdater != null) {
 +            add {
++                val subtitleText = when {
++                    updatingYtDlp -> "Checking & updating yt-dlp..."
++                    !installedYtDlpVersion.isNullOrBlank() -> "Installed: $installedYtDlpVersion"
++                    else -> "Keep built-in video extractor up to date"
++                }
 +                SettingsClickRow(
-+                    title = "Update for yt-dlp tool",
++                    title = "Update yt-dlp",
 +                    icon = Icons.Filled.Download,
-+                    subtitle = if (updatingYtDlp) "Updating yt-dlp..." else ytDlpStatus,
++                    subtitle = subtitleText,
 +                    onClick = {
 +                        if (!updatingYtDlp) {
 +                            updatingYtDlp = true
 +                            scope.launch {
 +                                val res = ytDlpUpdater()
++                                if (ytDlpVersionProvider != null) {
++                                    installedYtDlpVersion = runCatching { ytDlpVersionProvider() }.getOrNull()
++                                }
 +                                updatingYtDlp = false
-+                                ytDlpStatus = res.getOrElse { err ->
-+                                    err.message?.takeIf { it.isNotBlank() } ?: "Update failed"
++                                ytDlpDialogMessage = res.getOrElse { err ->
++                                    err.message?.takeIf { it.isNotBlank() } ?: "Could not update yt-dlp"
 +                                }
 +                            }
 +                        }
@@ -10644,7 +11041,24 @@ index eff21c1..ab57931 100644
          add {
              SettingsSwitchRow(
                  title = stringResource(Res.string.about_auto_check),
-@@ -126,26 +156,18 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+@@ -122,30 +172,35 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+         }
+     }
+ 
++    ytDlpDialogMessage?.let { msg ->
++        AlertDialog(
++            onDismissRequest = { ytDlpDialogMessage = null },
++            title = { Text("yt-dlp Update") },
++            text = { Text(msg) },
++            confirmButton = {
++                TextButton(onClick = { ytDlpDialogMessage = null }) {
++                    Text("OK")
++                }
++            }
++        )
++    }
++
+     SettingsSectionTitle(stringResource(Res.string.about_section_project))
      SettingsGroup {
          add {
              SettingsClickRow(
@@ -11081,7 +11495,7 @@ index 8eb9f2f..55cdd83 100644
  
  @Composable
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/Theme.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/Theme.kt
-index b6aa9f1..df463b3 100644
+index b6aa9f1..705bf76 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/Theme.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/Theme.kt
 @@ -4,6 +4,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -11092,42 +11506,69 @@ index b6aa9f1..df463b3 100644
  import com.drdisagree.teledrive.domain.model.ThemeColor
  import com.drdisagree.teledrive.domain.model.ThemeStyle
  import com.materialkolor.rememberDynamicColorScheme
-@@ -24,7 +25,34 @@ fun TeleDriveTheme(
+@@ -17,14 +18,46 @@ fun TeleDriveTheme(
+     pureBlack: Boolean = false,
+     content: @Composable () -> Unit
+ ) {
+-    val useSystem = themeColor == null || themeColor == ThemeColor.AUTO
++    val useSystem = themeColor == ThemeColor.AUTO
++    val effectiveColor = themeColor ?: ThemeColor.PINK
+     val baseScheme = (if (useSystem) platformColorScheme(darkTheme) else null)
+         ?: rememberDynamicColorScheme(
+-            seedColor = (themeColor ?: ThemeColor.BLUE).seedColor,
++            seedColor = effectiveColor.seedColor,
              isDark = darkTheme,
              style = themeStyle.paletteStyle
          )
 -    val colorScheme = if (darkTheme && pureBlack) baseScheme.toPureBlack() else baseScheme
 +    val colorScheme = if (darkTheme) {
-+        val navyDark = baseScheme.copy(
-+            primary = Color(0xFF3BA5F6),
-+            onPrimary = Color(0xFF062038),
-+            primaryContainer = Color(0xFF15385A),
-+            onPrimaryContainer = Color(0xFFD6EAFF),
-+            secondary = Color(0xFF7CC0F8),
-+            onSecondary = Color(0xFF0B2540),
-+            secondaryContainer = Color(0xFF1F4B73),
-+            onSecondaryContainer = Color(0xFFDDF0FF),
-+            background = Color(0xFF0B1220),
-+            onBackground = Color(0xFFE8F1FC),
-+            surface = Color(0xFF0B1220),
-+            onSurface = Color(0xFFE8F1FC),
-+            surfaceVariant = Color(0xFF1D2E44),
-+            onSurfaceVariant = Color(0xFFA9BDD4),
-+            surfaceContainerLowest = Color(0xFF080D17),
-+            surfaceContainerLow = Color(0xFF121C2D),
-+            surfaceContainer = Color(0xFF162436),
-+            surfaceContainerHigh = Color(0xFF1D2E44),
-+            surfaceContainerHighest = Color(0xFF253A54),
-+            outline = Color(0xFF364F6E),
-+            outlineVariant = Color(0xFF22354C)
-+        )
-+        if (pureBlack) navyDark.toPureBlack() else navyDark
++        val resolvedDark = if (effectiveColor == ThemeColor.PINK) {
++            baseScheme.copy(
++                primary = Color(0xFFFF6B8B),
++                onPrimary = Color(0xFF3B0616),
++                primaryContainer = Color(0xFF5C162B),
++                onPrimaryContainer = Color(0xFFFFD9E2),
++                secondary = Color(0xFFFF9A76),
++                onSecondary = Color(0xFF3A1206),
++                secondaryContainer = Color(0xFF421C29),
++                onSecondaryContainer = Color(0xFFFFE2E8),
++                background = Color(0xFF160E12),
++                onBackground = Color(0xFFF7ECF0),
++                surface = Color(0xFF160E12),
++                onSurface = Color(0xFFF7ECF0),
++                surfaceVariant = Color(0xFF2E1E25),
++                onSurfaceVariant = Color(0xFFC2ABB4),
++                surfaceContainerLowest = Color(0xFF10090C),
++                surfaceContainerLow = Color(0xFF1C1216),
++                surfaceContainer = Color(0xFF23171C),
++                surfaceContainerHigh = Color(0xFF2E1E25),
++                surfaceContainerHighest = Color(0xFF3A262F),
++                outline = Color(0xFF593845),
++                outlineVariant = Color(0xFF3D2530)
++            )
++        } else {
++            baseScheme
++        }
++        if (pureBlack) resolvedDark.toPureBlack() else resolvedDark
 +    } else {
 +        baseScheme
 +    }
  
      PlatformThemeSideEffects(darkTheme)
  
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/ThemePalette.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/ThemePalette.kt
+index 0358948..14a3bb4 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/ThemePalette.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/theme/ThemePalette.kt
+@@ -13,7 +13,7 @@ val ThemeColor.seedColor: Color
+         ThemeColor.YELLOW -> Color(0xFFFFC107)
+         ThemeColor.ORANGE -> Color(0xFFF57C00)
+         ThemeColor.RED -> Color(0xFFE53935)
+-        ThemeColor.PINK -> Color(0xFFEC407A)
++        ThemeColor.PINK -> Color(0xFFD8315B)
+         ThemeColor.PURPLE -> Color(0xFF673AB7)
+         ThemeColor.INDIGO -> Color(0xFF3F51B5)
+         ThemeColor.BROWN -> Color(0xFF795548)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/transfers/TransfersScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/transfers/TransfersScreen.kt
 index c6d895d..345db21 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/transfers/TransfersScreen.kt
