@@ -1,19 +1,15 @@
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..7371e6e
+index 0000000..69a7ff2
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,10 @@
-+# CloudVault v5.0.2
+@@ -0,0 +1,6 @@
++# CloudVault v5.0.3
 +
 +## Highlights
-+- **Fixed Screen Rotation Crash/Reset in Player**: Fixed `MainScaffold` switching to `NavigationRail` when a phone rotates to landscape (`>= 600dp` width with compact height), which previously tore down `HorizontalPager` and closed the open dialog/player back to the Home screen.
-+- **Fixed Black Thumbnail Preview Card**: Remote thumbnails are now fetched as bytes using the page's real headers (`Referer`/`User-Agent`/`Cookie`) so the actual video thumbnail displays cleanly on the result card.
-+- **9xBuddy-Style Vertical Quality List & Real File Sizes**: Qualities now stack vertically (highest resolution at top, lowest at bottom) with detected format badges (`HLS`, `MP4`, `WEBM`, `MKV`, `MOV`) and real file sizes on the right (exact `Content-Length` for direct streams; real `#EXTINF` duration x `AVERAGE-BANDWIDTH`/`BANDWIDTH` for HLS).
-+- **Dynamic Player Quality Badge (`4K` / `2K` / `HD` / `HQ`)**: Live resolution badge in the fullscreen player top bar (`4K` for 2160p+, `2K` for 1440p, `HD` for 720p/1080p, `HQ` for 480p and below).
-+- **Cleaner Card UI**: Simplified the play caption to `"Tap to play"` directly beneath the Play button and removed the redundant `"Auto thumbnail ready..."` footer line.
-+- **Smooth Soft Liquid Pill Haptics**: Added a 95ms cooldown, `vibrator.cancel()`, and gentle low-amplitude pulse so fast or repeated slides never stack into a harsh buzz.
-+- **1-Tap In-App CloudVault Updater (Settings → About)**: Pointed `UpdateChecker` to `SUNIL123124/TeleDrive` GitHub Releases with direct in-app APK download progress and automatic Android Package Installer launch.
++- **Restored Updates Section in Settings → About**: Added **Check for updates** (1-tap in-app APK download & install from `SUNIL123124/TeleDrive` Releases) and **Auto check for updates** toggle directly inside Settings → About.
++- **Built-In "Update yt-dlp" Button**: Added an **Update yt-dlp** option inside Settings → About so you can refresh the built-in `yt-dlp` video extractor on demand without rebuilding the APK.
++- **Both Source Code Links in About**: Kept **Original Source Code** (`Mahmud0808/TeleDrive`) and added **CloudVault Source Code** (`SUNIL123124/TeleDrive`) right below it.
 diff --git a/android/build.gradle.kts b/android/build.gradle.kts
 index cc0ac61..6796066 100644
 --- a/android/build.gradle.kts
@@ -777,7 +773,7 @@ index 0000000..8a53679
 +    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..7adeb47 100644
+index 3c038e8..624b463 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 @@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
@@ -828,7 +824,7 @@ index 3c038e8..7adeb47 100644
          }
      }
  
-@@ -237,6 +244,13 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -237,6 +244,14 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          LocalPlatformScreens provides AndroidPlatformScreens,
          LocalPlatformCapabilities provides capabilities,
          LocalLauncherIconOptions provides AndroidLauncherIconOptions.takeUnless { capabilities.usesRemoteControl },
@@ -836,6 +832,7 @@ index 3c038e8..7adeb47 100644
 +        LocalRemoteFullscreenPlayer provides { qs, sel, title, onSel, onThumb, onClose -> AndroidRemoteFullscreenPlayer(qs, sel, title, onSel, onThumb, onClose) },
 +        LocalHapticTick provides { performCrispHapticTick(context) },
 +        LocalAppUpdateInstaller provides { apkUrl, ver, onProg -> AndroidAppUpdateInstaller.downloadAndInstall(context, apkUrl, ver, onProg) },
++        LocalYtDlpUpdater provides { AndroidYtDlpExtractor.updateYtDlp(context) },
 +        LocalRemoteVideoExtractor provides { targetUrl -> AndroidYtDlpExtractor.extract(context, targetUrl) },
 +        LocalRemoteVideoSniffer provides { pageUrl, mod, onFound -> AndroidRemoteVideoSniffer(pageUrl, mod, onFound) },
 +        LocalLocalVideoThumbPicker provides { filePath, mod, onReady -> AndroidLocalVideoThumbPicker(filePath, mod, onReady) },
@@ -2398,10 +2395,10 @@ index 0000000..e0996a5
 +}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
 new file mode 100644
-index 0000000..138b41b
+index 0000000..834c901
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,180 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.Context
@@ -2435,6 +2432,23 @@ index 0000000..138b41b
 +                initialized.set(true)
 +                true
 +            }.getOrDefault(false)
++        }
++    }
++
++    suspend fun updateYtDlp(context: Context): Result<String> = withContext(Dispatchers.IO) {
++        runCatching {
++            if (!ensureInitialized(context)) {
++                error("Could not initialize yt-dlp")
++            }
++            val status = YoutubeDL.getInstance().updateYoutubeDL(
++                context.applicationContext,
++                YoutubeDL.UpdateChannel.STABLE
++            )
++            when (status) {
++                YoutubeDL.UpdateStatus.DONE -> "Updated to latest yt-dlp"
++                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp is already up to date"
++                else -> "yt-dlp update checked"
++            }
 +        }
 +    }
 +
@@ -3660,17 +3674,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..c46e68c 100644
+index f1acc86..0961f08 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.2"
++appVersion = "5.0.3"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "25"
++appVersionCode = "26"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -9815,10 +9829,10 @@ index 0d87251..cfd82bd 100644
  val LocalMultiFilePicker = staticCompositionLocalOf<MultiFilePicker> {
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
 new file mode 100644
-index 0000000..1800fb4
+index 0000000..215045f
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,15 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import androidx.compose.runtime.staticCompositionLocalOf
@@ -9829,7 +9843,11 @@ index 0000000..1800fb4
 +    onProgress: (Float) -> Unit
 +) -> Result<Unit>
 +
++typealias YtDlpUpdater = suspend () -> Result<String>
++
 +val LocalAppUpdateInstaller = staticCompositionLocalOf<AppUpdateInstaller?> { null }
++
++val LocalYtDlpUpdater = staticCompositionLocalOf<YtDlpUpdater?> { null }
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
 new file mode 100644
 index 0000000..cea2a03
@@ -10518,56 +10536,128 @@ index a348e21..8b6e681 100644
      return buildList {
          if (folderId != null && !selectedFile.isArchived) {
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt
-index eff21c1..5891b26 100644
+index eff21c1..ab57931 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/AboutSection.kt
-@@ -88,40 +88,6 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
-         )
-     }
+@@ -8,10 +8,9 @@ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.automirrored.filled.Send
+ import androidx.compose.material.icons.filled.Autorenew
+ import androidx.compose.material.icons.filled.Code
+-import androidx.compose.material.icons.filled.Coffee
++import androidx.compose.material.icons.filled.Download
+ import androidx.compose.material.icons.filled.Update
+ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+ import androidx.compose.material3.LoadingIndicator
+@@ -19,44 +18,51 @@ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+-import org.jetbrains.compose.resources.stringResource
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.drdisagree.teledrive.core.update.AppLinks
++import com.drdisagree.teledrive.presentation.components.UpdateDialog
++import com.drdisagree.teledrive.presentation.platform.LocalAppIcon
++import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
++import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
++import com.drdisagree.teledrive.presentation.platform.LocalYtDlpUpdater
+ import com.drdisagree.teledrive.resources.Res
+ import com.drdisagree.teledrive.resources.about_auto_check
+ import com.drdisagree.teledrive.resources.about_auto_check_summary
+ import com.drdisagree.teledrive.resources.about_check_updates
+ import com.drdisagree.teledrive.resources.about_check_updates_summary
+ import com.drdisagree.teledrive.resources.about_checking
+-import com.drdisagree.teledrive.resources.about_donate
+-import com.drdisagree.teledrive.resources.about_donate_summary
+ import com.drdisagree.teledrive.resources.about_section_project
+ import com.drdisagree.teledrive.resources.about_section_updates
+ import com.drdisagree.teledrive.resources.about_source_code
+ import com.drdisagree.teledrive.resources.about_source_code_summary
+ import com.drdisagree.teledrive.resources.about_tagline
+-import com.drdisagree.teledrive.resources.about_telegram
+-import com.drdisagree.teledrive.resources.about_telegram_summary
+ import com.drdisagree.teledrive.resources.about_update_ready
+ import com.drdisagree.teledrive.resources.about_version
+ import com.drdisagree.teledrive.resources.app_name
+-import com.drdisagree.teledrive.core.update.AppLinks
+-import com.drdisagree.teledrive.presentation.platform.LocalAppIcon
+-import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
+-import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
+-import com.drdisagree.teledrive.presentation.components.UpdateDialog
++import kotlinx.coroutines.launch
++import org.jetbrains.compose.resources.stringResource
  
--    SettingsSectionTitle(stringResource(Res.string.about_section_updates))
--    SettingsGroup {
--        add {
--            SettingsClickRow(
--                title = stringResource(Res.string.about_check_updates),
--                icon = Icons.Filled.Update,
--                subtitle = when (val current = updateState) {
--                    is UpdateState.Available -> stringResource(
--                        Res.string.about_update_ready,
--                        current.release.version
--                    )
--
--                    UpdateState.Checking -> stringResource(Res.string.about_checking)
--                    UpdateState.Idle -> stringResource(Res.string.about_check_updates_summary)
--                },
--                onClick = { if (!checking) viewModel.checkForUpdates() },
--                trailing = if (checking) {
--                    { LoadingIndicator(modifier = Modifier.size(24.dp)) }
--                } else null
--            )
--        }
--        add {
--            SettingsSwitchRow(
--                title = stringResource(Res.string.about_auto_check),
--                icon = Icons.Filled.Autorenew,
--                subtitle = stringResource(Res.string.about_auto_check_summary),
--                checked = state.preferences.updateCheckEnabled,
--                onChange = { value ->
--                    viewModel.update { it.copy(updateCheckEnabled = value) }
--                }
--            )
--        }
--    }
--
-     SettingsSectionTitle(stringResource(Res.string.about_section_project))
+ @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+ @Composable
+ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+     val urlOpener = LocalUrlOpener.current
++    val ytDlpUpdater = LocalYtDlpUpdater.current
++    val scope = rememberCoroutineScope()
+     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+     val checking = updateState is UpdateState.Checking
+ 
++    var updatingYtDlp by remember { mutableStateOf(false) }
++    var ytDlpStatus by remember { mutableStateOf("Keep built-in video extractor up to date") }
++
+     Column(
+         horizontalAlignment = Alignment.CenterHorizontally,
+         verticalArrangement = Arrangement.spacedBy(8.dp),
+@@ -109,6 +115,30 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+                 } else null
+             )
+         }
++        if (ytDlpUpdater != null) {
++            add {
++                SettingsClickRow(
++                    title = "Update for yt-dlp tool",
++                    icon = Icons.Filled.Download,
++                    subtitle = if (updatingYtDlp) "Updating yt-dlp..." else ytDlpStatus,
++                    onClick = {
++                        if (!updatingYtDlp) {
++                            updatingYtDlp = true
++                            scope.launch {
++                                val res = ytDlpUpdater()
++                                updatingYtDlp = false
++                                ytDlpStatus = res.getOrElse { err ->
++                                    err.message?.takeIf { it.isNotBlank() } ?: "Update failed"
++                                }
++                            }
++                        }
++                    },
++                    trailing = if (updatingYtDlp) {
++                        { LoadingIndicator(modifier = Modifier.size(24.dp)) }
++                    } else null
++                )
++            }
++        }
+         add {
+             SettingsSwitchRow(
+                 title = stringResource(Res.string.about_auto_check),
+@@ -126,26 +156,18 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
      SettingsGroup {
          add {
-@@ -132,22 +98,6 @@ fun AboutSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+             SettingsClickRow(
+-                title = stringResource(Res.string.about_source_code),
++                title = "Original Source Code",
+                 icon = Icons.Filled.Code,
+-                subtitle = stringResource(Res.string.about_source_code_summary),
++                subtitle = "Upstream TeleDrive by Mahmud0808",
                  onClick = { urlOpener.open(AppLinks.REPOSITORY) }
              )
          }
--        add {
--            SettingsClickRow(
+         add {
+             SettingsClickRow(
 -                title = stringResource(Res.string.about_telegram),
 -                icon = Icons.AutoMirrored.Filled.Send,
 -                subtitle = stringResource(Res.string.about_telegram_summary),
@@ -10580,11 +10670,13 @@ index eff21c1..5891b26 100644
 -                icon = Icons.Filled.Coffee,
 -                subtitle = stringResource(Res.string.about_donate_summary),
 -                onClick = { urlOpener.open(AppLinks.DONATE) }
--            )
--        }
++                title = "CloudVault Source Code",
++                icon = Icons.Filled.Code,
++                subtitle = "SUNIL123124/TeleDrive on GitHub",
++                onClick = { urlOpener.open("https://github.com/SUNIL123124/TeleDrive") }
+             )
+         }
      }
- 
-     (updateState as? UpdateState.Available)?.let { available ->
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt
 index 68279db..46e03a1 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/PermissionsSection.kt
