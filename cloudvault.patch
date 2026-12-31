@@ -1,29 +1,33 @@
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/RELEASE_NOTES.md b/RELEASE_NOTES.md
+diff --git a/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..69a7ff2
+index 0000000..4541d71
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,6 @@
-+# CloudVault v5.0.3
+@@ -0,0 +1,9 @@
++# CloudVault v5.0.5
 +
 +## Highlights
-+- **Restored Updates Section in Settings → About**: Added **Check for updates** (1-tap in-app APK download & install from `SUNIL123124/TeleDrive` Releases) and **Auto check for updates** toggle directly inside Settings → About.
-+- **Built-In "Update yt-dlp" Button**: Added an **Update yt-dlp** option inside Settings → About so you can refresh the built-in `yt-dlp` video extractor on demand without rebuilding the APK.
-+- **Both Source Code Links in About**: Kept **Original Source Code** (`Mahmud0808/TeleDrive`) and added **CloudVault Source Code** (`SUNIL123124/TeleDrive`) right below it.
++
++- **Full Sunset Theme & Automatic Upgrade Migration**: Replaced all remaining hardcoded blue gradients and accents on the Home screen (brand icon, Storage hero card, Upload from URL badge, Video tile) and Floating Bottom Navigation Bar with the Sunset Rose-Coral/Burgundy theme, plus a 1-time upgrade migration so existing v5.0.3/v5.0.4 installs switch to Sunset automatically without reinstalling.
++- **Fixed `Update yt-dlp` Initialization in Release Builds**: Added `res/raw/keep.xml` (preventing `isShrinkResources` from stripping `R.raw.ytdlp`), `keepDebugSymbols += "**/*.zip.so"` for `libpython.zip.so`, and ProGuard keep rules for `org.apache.commons.**` and `@android.webkit.JavascriptInterface` (fixing both `yt-dlp` init and `CloudVaultSniffer` JS extraction).
++- **Fixed In-App Update Detection (`UpdateChecker`)**: Corrected release tag parsing for `cloudvault-v5.x.y` tags so Settings -> About -> Check for updates accurately detects new releases.
++- **Permanent Telegram-Synced Custom Thumbnails**: Custom video cover frames are uploaded to your private Telegram channel and restored automatically across reinstalls.
++- **Smarter Video Sniffer & Home Recent Grid Toggle**: Removed premature 9-second sniffer cutoff, increased probe budget, added ad/popup blocker and prominent `Video Detected — Load Qualities` bar, authentic resolution badges (`360p`/`720p`/`1080p`/`2K`/`4K`), and a 2-column Grid/List toggle in Recent.
 diff --git a/android/build.gradle.kts b/android/build.gradle.kts
-index cc0ac61..6796066 100644
+index cc0ac61..e0d6ba0 100644
 --- a/android/build.gradle.kts
 +++ b/android/build.gradle.kts
-@@ -85,7 +85,7 @@ android {
+@@ -85,7 +85,8 @@ android {
      }
      packaging {
          jniLibs {
 -            useLegacyPackaging = false
 +            useLegacyPackaging = true
++            keepDebugSymbols += "**/*.zip.so"
          }
      }
  }
-@@ -158,6 +158,8 @@ dependencies {
+@@ -158,6 +159,8 @@ dependencies {
      implementation(libs.coil.video)
      implementation(libs.coil.gif)
      implementation(libs.telephoto.zoomable.coil)
@@ -33,17 +37,22 @@ index cc0ac61..6796066 100644
      implementation(libs.androidx.biometric)
      implementation(libs.androidx.documentfile)
 diff --git a/android/proguard-rules.pro b/android/proguard-rules.pro
-index 0f21f30..7e4e2aa 100644
+index 0f21f30..8b3cff7 100644
 --- a/android/proguard-rules.pro
 +++ b/android/proguard-rules.pro
-@@ -23,3 +23,9 @@
+@@ -23,3 +23,14 @@
  -keepclasseswithmembers class com.drdisagree.teledrive.data.remote.telegram.** {
      kotlinx.serialization.KSerializer serializer(...);
  }
 +
-+# youtubedl-android (yt-dlp) and Jackson JSON deserialization
++# youtubedl-android (yt-dlp), Apache Commons unzip/io, Jackson, and WebView JS bridge
 +-keep class com.yausername.** { *; }
++-keep class org.apache.commons.** { *; }
 +-keep class com.fasterxml.jackson.** { *; }
++-keepattributes JavascriptInterface
++-keepclassmembers class * {
++    @android.webkit.JavascriptInterface <methods>;
++}
 +-dontwarn com.fasterxml.jackson.**
 +-dontwarn org.apache.commons.**
 diff --git a/android/src/main/AndroidManifest.xml b/android/src/main/AndroidManifest.xml
@@ -416,7 +425,7 @@ index a408c0f..79ebaf3 100644
                      }
              }
          }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidAppUpdateInstaller.kt
 new file mode 100644
 index 0000000..2e129fb
 --- /dev/null
@@ -530,7 +539,7 @@ index 0000000..2e129fb
 +        error("Too many redirects while downloading update")
 +    }
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidHaptics.kt
 new file mode 100644
 index 0000000..676c1e0
 --- /dev/null
@@ -578,7 +587,7 @@ index 0000000..676c1e0
 +        vibrator.vibrate(effect)
 +    }
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidLocalVideoThumbPicker.kt
 new file mode 100644
 index 0000000..8a53679
 --- /dev/null
@@ -899,7 +908,7 @@ index 3c038e8..b9c31d7 100644
          LocalGlassDialogBackdropSlot provides dialogBackdrop
      ) {
          content()
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
 new file mode 100644
 index 0000000..a0dff0a
 --- /dev/null
@@ -1985,7 +1994,7 @@ index 0000000..a0dff0a
 +        }
 +    }
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
 index 0000000..2d3f3b1
 --- /dev/null
@@ -2501,12 +2510,12 @@ index 0000000..2d3f3b1
 +        }
 +    )
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
+diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
 new file mode 100644
-index 0000000..f254eeb
+index 0000000..651a4aa
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidYtDlpExtractor.kt
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,214 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.Context
@@ -2528,6 +2537,8 @@ index 0000000..f254eeb
 +object AndroidYtDlpExtractor {
 +    private val initialized = AtomicBoolean(false)
 +    private val initLock = Any()
++    @Volatile
++    private var lastInitError: String? = null
 +    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 +
 +    fun ensureInitialized(context: Context): Boolean {
@@ -2537,8 +2548,14 @@ index 0000000..f254eeb
 +            return runCatching {
 +                YoutubeDL.getInstance().init(context.applicationContext)
 +                runCatching { Aria2c.getInstance().init(context.applicationContext) }
++                lastInitError = null
 +                initialized.set(true)
 +                true
++            }.onFailure { err ->
++                val causeMsg = err.cause?.let { "${it::class.simpleName}: ${it.message}" }
++                lastInitError = listOfNotNull(err.message, causeMsg).joinToString(" | ").ifBlank {
++                    err::class.simpleName ?: "Unknown error"
++                }
 +            }.getOrDefault(false)
 +        }
 +    }
@@ -2555,7 +2572,7 @@ index 0000000..f254eeb
 +    suspend fun updateYtDlp(context: Context): Result<String> = withContext(Dispatchers.IO) {
 +        runCatching {
 +            if (!ensureInitialized(context)) {
-+                error("Could not initialize yt-dlp")
++                error("Could not initialize yt-dlp (${lastInitError ?: "init error"})")
 +            }
 +            val before = runCatching {
 +                YoutubeDL.getInstance().version(context.applicationContext)?.trim()?.takeIf { it.isNotBlank() }
@@ -3588,18 +3605,15 @@ index 382204a..0178c2c 100644
                      )
                  }
              }
-diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
-index 934a616..a8017d9 100644
---- a/android/src/main/res/values/strings.xml
-+++ b/android/src/main/res/values/strings.xml
-@@ -1,6 +1,6 @@
- <resources>
-     <!-- App-wide -->
--    <string name="app_name">TeleDrive</string>
-+    <string name="app_name">CloudVault</string>
- 
-     <!-- Shared labels and dialogs -->
-     <string name="common_actions">More actions</string>
+diff --git a/android/src/main/res/raw/keep.xml b/android/src/main/res/raw/keep.xml
+new file mode 100644
+index 0000000..99a7ef3
+--- /dev/null
++++ b/android/src/main/res/raw/keep.xml
+@@ -0,0 +1,3 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources xmlns:tools="http://schemas.android.com/tools"
++    tools:keep="@raw/ytdlp,@raw/*" />
 diff --git a/android/src/main/res/values-ar/strings.xml b/android/src/main/res/values-ar/strings.xml
 index e1bfa7e..5370e81 100644
 --- a/android/src/main/res/values-ar/strings.xml
@@ -3804,6 +3818,18 @@ index 9283c5b..ce3979a 100644
  
      <!-- Shared labels and dialogs -->
      <string name="common_actions">更多操作</string>
+diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
+index 934a616..a8017d9 100644
+--- a/android/src/main/res/values/strings.xml
++++ b/android/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App-wide -->
+-    <string name="app_name">TeleDrive</string>
++    <string name="app_name">CloudVault</string>
+ 
+     <!-- Shared labels and dialogs -->
+     <string name="common_actions">More actions</string>
 diff --git a/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt b/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt
 index 15c13a9..23d0a93 100644
 --- a/desktop/src/main/kotlin/com/drdisagree/teledrive/desktop/ui/DesktopPlatformProviders.kt
@@ -3830,17 +3856,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..1aadb69 100644
+index f1acc86..cd7a803 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.4"
++appVersion = "5.0.5"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "27"
++appVersionCode = "28"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -4052,7 +4078,7 @@ index 7ea22c0..d5c883f 100644
 +    val apkUrl: String? = null
  )
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
-index 60d9928..23a1543 100644
+index 60d9928..fa14aec 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/local/preferences/PreferenceKeys.kt
 @@ -20,6 +20,8 @@ object PreferenceKeys {
@@ -4074,8 +4100,16 @@ index 60d9928..23a1543 100644
      val AUTO_LOCK_TIMEOUT_MINUTES = intPreferencesKey("auto_lock_timeout_minutes")
      val ENCRYPT_FILES = booleanPreferencesKey("encrypt_files")
      val DELETE_AFTER_UPLOAD = booleanPreferencesKey("delete_after_upload")
+@@ -41,6 +46,7 @@ object PreferenceKeys {
+     val LAUNCHER_ICON = stringPreferencesKey("launcher_icon")
+     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+     val THEME_COLOR = stringPreferencesKey("theme_color")
++    val SUNSET_DEFAULT_MIGRATED = booleanPreferencesKey("sunset_default_migrated")
+     val THEME_STYLE = stringPreferencesKey("theme_style")
+     val PURE_BLACK = booleanPreferencesKey("pure_black")
+     val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
 diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt
-index 2be1e1b..6775144 100644
+index 2be1e1b..7fcb4c1 100644
 --- a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt
 +++ b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/data/repository/SettingsRepositoryImpl.kt
 @@ -83,6 +83,10 @@ class SettingsRepositoryImpl(
@@ -4099,12 +4133,29 @@ index 2be1e1b..6775144 100644
              autoLockTimeoutMinutes = this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES]
                  ?: defaults.autoLockTimeoutMinutes,
              encryptFiles = this[PreferenceKeys.ENCRYPT_FILES] ?: defaults.encryptFiles,
-@@ -111,10 +118,10 @@ class SettingsRepositoryImpl(
-             launcherIcon = enumOrDefault(this[PreferenceKeys.LAUNCHER_ICON], defaults.launcherIcon),
-             themeColor = this[PreferenceKeys.THEME_COLOR]
-                 ?.let { runCatching { enumValueOf<ThemeColor>(it) }.getOrNull() }
+@@ -108,13 +115,24 @@ class SettingsRepositoryImpl(
+                 ?: defaults.keyBackupCreated,
+             theme = enumOrDefault(this[PreferenceKeys.THEME], defaults.theme),
+             language = AppLanguage.fromCode(this[PreferenceKeys.LANGUAGE]),
+-            launcherIcon = enumOrDefault(this[PreferenceKeys.LAUNCHER_ICON], defaults.launcherIcon),
+-            themeColor = this[PreferenceKeys.THEME_COLOR]
+-                ?.let { runCatching { enumValueOf<ThemeColor>(it) }.getOrNull() }
 -                ?: ThemeColor.BLUE.takeIf { this[PreferenceKeys.DYNAMIC_COLOR] == false },
-+                ?: defaults.themeColor,
++            launcherIcon = run {
++                val sunsetMigrated = this[PreferenceKeys.SUNSET_DEFAULT_MIGRATED] == true
++                val storedIcon = enumOrDefault(this[PreferenceKeys.LAUNCHER_ICON], defaults.launcherIcon)
++                if (!sunsetMigrated && storedIcon.name == "DEFAULT") defaults.launcherIcon else storedIcon
++            },
++            themeColor = run {
++                val sunsetMigrated = this[PreferenceKeys.SUNSET_DEFAULT_MIGRATED] == true
++                val storedColor = this[PreferenceKeys.THEME_COLOR]
++                    ?.let { runCatching { enumValueOf<ThemeColor>(it) }.getOrNull() }
++                if (!sunsetMigrated && (storedColor == null || storedColor == ThemeColor.BLUE)) {
++                    defaults.themeColor
++                } else {
++                    storedColor ?: defaults.themeColor
++                }
++            },
              themeStyle = enumOrDefault(this[PreferenceKeys.THEME_STYLE], defaults.themeStyle),
              pureBlack = this[PreferenceKeys.PURE_BLACK] ?: defaults.pureBlack,
 -            liquidGlass = this[PreferenceKeys.LIQUID_GLASS] ?: defaults.liquidGlass,
@@ -4112,7 +4163,7 @@ index 2be1e1b..6775144 100644
              liquidGlassBatterySaver = this[PreferenceKeys.LIQUID_GLASS_BATTERY_SAVER]
                  ?: defaults.liquidGlassBatterySaver,
              viewMode = enumOrDefault(this[PreferenceKeys.VIEW_MODE], defaults.viewMode),
-@@ -212,6 +219,8 @@ class SettingsRepositoryImpl(
+@@ -212,6 +230,8 @@ class SettingsRepositoryImpl(
          prefs.downloadDirectory?.let { this[PreferenceKeys.DOWNLOAD_DIRECTORY] = it }
              ?: remove(PreferenceKeys.DOWNLOAD_DIRECTORY)
          this[PreferenceKeys.KEEP_FOLDER_STRUCTURE] = prefs.keepFolderStructure
@@ -4121,7 +4172,7 @@ index 2be1e1b..6775144 100644
          this[PreferenceKeys.BACKUP_CHARGING_ONLY] = prefs.backupChargingOnly
          this[PreferenceKeys.BACKUP_INTERVAL_HOURS] = prefs.backupIntervalHours
          this[PreferenceKeys.BACKUP_MAX_FILE_SIZE_MB] = prefs.backupMaxFileSizeMb
-@@ -219,6 +228,9 @@ class SettingsRepositoryImpl(
+@@ -219,6 +239,9 @@ class SettingsRepositoryImpl(
          this[PreferenceKeys.TRASH_AUTO_CLEAR_DAYS] = prefs.trashAutoClearDays
          this[PreferenceKeys.BLOCK_SCREEN_CAPTURE] = prefs.blockScreenCapture
          this[PreferenceKeys.APP_LOCK_ENABLED] = prefs.appLockEnabled
@@ -4131,7 +4182,15 @@ index 2be1e1b..6775144 100644
          this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES] = prefs.autoLockTimeoutMinutes
          this[PreferenceKeys.ENCRYPT_FILES] = prefs.encryptFiles
          this[PreferenceKeys.DELETE_AFTER_UPLOAD] = prefs.deleteAfterUpload
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt
+@@ -234,6 +257,7 @@ class SettingsRepositoryImpl(
+         } else {
+             remove(PreferenceKeys.THEME_COLOR)
+         }
++        this[PreferenceKeys.SUNSET_DEFAULT_MIGRATED] = true
+         remove(PreferenceKeys.DYNAMIC_COLOR)
+         this[PreferenceKeys.THEME_STYLE] = prefs.themeStyle.name
+         this[PreferenceKeys.PURE_BLACK] = prefs.pureBlack
+diff --git a/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt b/shared/src/commonMain/kotlin/com/drdisagree/teledrive/domain/model/AutoDownload.kt
 new file mode 100644
 index 0000000..0b29b93
 --- /dev/null
@@ -4650,11 +4709,16 @@ index 7de3757..2ef2c46 100644
 +    val assets: List<GitHubAsset> = emptyList()
  )
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt
-index ae511a7..bac5847 100644
+index ae511a7..92b1666 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt
 +++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/update/UpdateChecker.kt
-@@ -29,11 +29,19 @@ class UpdateChecker(
-         val latest = release.tag.removePrefix("v").trim()
+@@ -26,14 +26,23 @@ class UpdateChecker(
+         }
+ 
+         if (release.draft || release.preRelease) return@withContext Result.success(null)
+-        val latest = release.tag.removePrefix("v").trim()
++        val latest = Regex("""\d+(?:\.\d+)+""").find(release.tag)?.value
++            ?: release.tag.removePrefix("v").trim()
          if (!isNewer(latest, currentVersion)) return@withContext Result.success(null)
  
 +        val apkAssetUrl = release.assets
@@ -4674,7 +4738,18 @@ index ae511a7..bac5847 100644
              )
          )
      }
-@@ -75,8 +83,8 @@ class UpdateChecker(
+@@ -58,8 +67,8 @@ class UpdateChecker(
+ 
+     /** Compares dotted numbers so 1.10 counts as newer than 1.9. */
+     private fun isNewer(candidate: String, current: String): Boolean {
+-        val left = candidate.numbers()
+-        val right = current.removePrefix("v").numbers()
++        val left = (Regex("""\d+(?:\.\d+)+""").find(candidate)?.value ?: candidate).numbers()
++        val right = (Regex("""\d+(?:\.\d+)+""").find(current)?.value ?: current).numbers()
+         if (left.isEmpty()) return false
+         for (index in 0 until maxOf(left.size, right.size)) {
+             val a = left.getOrElse(index) { 0 }
+@@ -75,8 +84,8 @@ class UpdateChecker(
      private companion object {
          const val TAG = "UpdateChecker"
          const val RELEASES_URL =
@@ -4700,147 +4775,6 @@ index 6de2faa..6c4ff2c 100644
      override suspend fun clearFinished(chatId: Long?) {
          transferDao.clearFinished(chatId)
          syncFileStates()
-diff --git a/ui/src/commonMain/composeResources/values/strings.xml b/ui/src/commonMain/composeResources/values/strings.xml
-index 88fb09f..ac35159 100644
---- a/ui/src/commonMain/composeResources/values/strings.xml
-+++ b/ui/src/commonMain/composeResources/values/strings.xml
-@@ -1,6 +1,6 @@
- <resources>
-     <!-- App-wide -->
--    <string name="app_name">TeleDrive</string>
-+    <string name="app_name">CloudVault</string>
-     <string name="app_backed_up">Backed up</string>
-     <string name="app_drive_recreated">Your drive was deleted in Telegram, so a new empty one was created</string>
-     <string name="app_no_results">No results</string>
-@@ -73,14 +73,14 @@
-         <item quantity="other">%1$d files queued</item>
-     </plurals>
-     <plurals name="home_transfers_in_progress">
--        <item quantity="one">%1$d transfer in progress</item>
--        <item quantity="other">%1$d transfers in progress</item>
-+        <item quantity="one">%1$d upload in progress</item>
-+        <item quantity="other">%1$d uploads in progress</item>
-     </plurals>
-     <string name="home_transfers_done">%1$s done · %2$s of %3$s</string>
-     <string name="home_session_detail">%1$s · %2$s of %3$s</string>
-     <plurals name="home_transfers_failed">
--        <item quantity="one">%1$d transfer failed</item>
--        <item quantity="other">%1$d transfers failed</item>
-+        <item quantity="one">%1$d upload failed</item>
-+        <item quantity="other">%1$d uploads failed</item>
-     </plurals>
-     <plurals name="transfers_more_queued">
-         <item quantity="one">%1$d more not shown</item>
-@@ -89,7 +89,8 @@
- 
-     <!-- Bottom navigation -->
-     <string name="nav_files">Files</string>
--    <string name="nav_gallery">Gallery</string>
-+    <string name="nav_gallery">Photos</string>
-+    <string name="nav_videos">Videos</string>
-     <string name="nav_home">Home</string>
-     <string name="nav_settings">Settings</string>
- 
-@@ -282,8 +283,8 @@
- 
-     <!-- Home -->
-     <plurals name="home_active_transfers">
--        <item quantity="one">%1$d active transfer</item>
--        <item quantity="other">%1$d active transfers</item>
-+        <item quantity="one">%1$d active upload</item>
-+        <item quantity="other">%1$d active uploads</item>
-     </plurals>
-     <string name="home_backing_up">Backing up…</string>
-     <string name="home_backup_waiting_charger">Waiting for charger</string>
-@@ -325,8 +326,8 @@
-     <string name="home_status_rebuilding">Rebuilding index…</string>
-     <string name="home_status_syncing">Syncing…</string>
-     <string name="home_switched_drive">Switched to %1$s</string>
--    <string name="home_transfer_history">Transfer history</string>
--    <string name="home_transfer_history_subtitle">Uploads and downloads</string>
-+    <string name="home_transfer_history">Upload history</string>
-+    <string name="home_transfer_history_subtitle">Active and finished uploads</string>
-     <string name="home_waiting_count">%1$d waiting</string>
- 
-     <!-- Search -->
-@@ -614,24 +615,24 @@
-     <string name="transfer_type_download">Download</string>
-     <string name="transfer_type_restore">Restore</string>
-     <string name="transfer_type_upload">Upload</string>
--    <string name="transfers">Transfers</string>
-+    <string name="transfers">Uploads</string>
-     <string name="transfers_cancel">Cancel all</string>
--    <string name="transfers_cancel_transfers">Cancel all transfers?</string>
-+    <string name="transfers_cancel_transfers">Cancel all uploads?</string>
-     <string name="transfers_clear_finished">Clear finished</string>
--    <string name="transfers_clear_finished_transfers">Clear finished transfers?</string>
-+    <string name="transfers_clear_finished_transfers">Clear finished uploads?</string>
-     <string name="transfers_completed_canceled_entries_removed">Completed and canceled entries are removed from this list. Your files are not affected.</string>
-     <string name="transfers_failed">Failed</string>
-     <string name="transfers_failed_downloads">Failed downloads</string>
--    <string name="transfers_failed_transfers">Failed transfers</string>
-+    <string name="transfers_failed_transfers">Failed uploads</string>
-     <string name="transfers_failed_uploads">Failed uploads</string>
--    <string name="transfers_no_transfers">No transfers</string>
-+    <string name="transfers_no_transfers">No uploads</string>
-     <string name="transfers_pause">Pause all</string>
-     <string name="transfers_queued_running_paused_failed">Queued, running, paused and failed transfers are canceled. Files already uploaded stay in Telegram.</string>
-     <string name="transfers_resume">Resume all</string>
-     <string name="transfers_section_active">Active</string>
-     <string name="transfers_section_finished">Finished</string>
-     <string name="transfers_section_paused">Paused</string>
--    <string name="transfers_uploads_downloads_appear_here">Uploads and downloads appear here.</string>
-+    <string name="transfers_uploads_downloads_appear_here">Your uploads appear here.</string>
- 
-     <!-- Drives and channels -->
-     <string name="channels_channel_container">channel-container</string>
-@@ -669,7 +670,7 @@
-     <string name="settings_section_about_title">About</string>
-     <string name="settings_section_account_subtitle">Drives, index, log out</string>
-     <string name="settings_section_account_title">Account</string>
--    <string name="settings_section_advanced_subtitle">Proxy, transfers, debugging</string>
-+    <string name="settings_section_advanced_subtitle">Proxy, uploads, debugging</string>
-     <string name="settings_section_advanced_title">Advanced</string>
-     <string name="settings_section_appearance_subtitle">Theme, grid, layout</string>
-     <string name="settings_section_appearance_title">Appearance</string>
-@@ -721,7 +722,7 @@
-     <string name="settings_group_schedule">Schedule</string>
-     <string name="settings_group_rules">Rules</string>
-     <string name="settings_group_network">Network</string>
--    <string name="settings_group_transfers">Transfers</string>
-+    <string name="settings_group_transfers">Uploads</string>
-     <string name="settings_group_debugging">Debugging</string>
-     <string name="settings_backup_interval">Backup interval</string>
-     <string name="settings_folder_unreadable">That folder cannot be read directly</string>
-@@ -737,6 +738,17 @@
-     <string name="settings_start_with_computer_summary">Opens in the tray so backups keep running</string>
- 
-     <!-- Settings: storage -->
-+    <string name="settings_auto_download">Auto-download when opening</string>
-+    <string name="settings_auto_download_wifi_only">Auto-download on Wi-Fi only</string>
-+    <string-array name="auto_download_limit_labels">
-+        <item>Off</item>
-+        <item>5 MB</item>
-+        <item>10 MB</item>
-+        <item>25 MB</item>
-+        <item>50 MB</item>
-+        <item>100 MB</item>
-+        <item>No limit</item>
-+    </string-array>
-     <string name="settings_auto_clear_trash">Auto-clear trash</string>
-     <string name="settings_cache_current_size">Currently %1$s</string>
-     <string name="settings_cache_limit">Cache limit</string>
-@@ -860,8 +872,8 @@
-     <string name="settings_proxy">Proxy</string>
-     <string name="settings_proxy_subtitle">Reach Telegram where it is blocked</string>
-     <string name="settings_retry_attempts">Retry attempts</string>
--    <string name="settings_transfers_wi_fi_only">Transfer on Wi-Fi only</string>
--    <string name="settings_transfers_wi_fi_only_summary">Applies to all uploads, downloads and backups</string>
-+    <string name="settings_transfers_wi_fi_only">Download on Wi-Fi only</string>
-+    <string name="settings_transfers_wi_fi_only_summary">Applies to downloads, uploads and backups</string>
- 
-     <!-- Exclusions -->
-     <string name="exclusions_change_file">Change file</string>
 diff --git a/ui/src/commonMain/composeResources/values-ar/strings.xml b/ui/src/commonMain/composeResources/values-ar/strings.xml
 index 94ccf0b..c8a6246 100644
 --- a/ui/src/commonMain/composeResources/values-ar/strings.xml
@@ -5045,6 +4979,147 @@ index 118c44f..327f6b8 100644
      <string name="app_backed_up">已备份</string>
      <string name="app_drive_recreated">你的云端硬盘在 Telegram 中已被删除，因此创建了一个新的空硬盘</string>
      <string name="app_no_results">无结果</string>
+diff --git a/ui/src/commonMain/composeResources/values/strings.xml b/ui/src/commonMain/composeResources/values/strings.xml
+index 88fb09f..ac35159 100644
+--- a/ui/src/commonMain/composeResources/values/strings.xml
++++ b/ui/src/commonMain/composeResources/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+     <!-- App-wide -->
+-    <string name="app_name">TeleDrive</string>
++    <string name="app_name">CloudVault</string>
+     <string name="app_backed_up">Backed up</string>
+     <string name="app_drive_recreated">Your drive was deleted in Telegram, so a new empty one was created</string>
+     <string name="app_no_results">No results</string>
+@@ -73,14 +73,14 @@
+         <item quantity="other">%1$d files queued</item>
+     </plurals>
+     <plurals name="home_transfers_in_progress">
+-        <item quantity="one">%1$d transfer in progress</item>
+-        <item quantity="other">%1$d transfers in progress</item>
++        <item quantity="one">%1$d upload in progress</item>
++        <item quantity="other">%1$d uploads in progress</item>
+     </plurals>
+     <string name="home_transfers_done">%1$s done · %2$s of %3$s</string>
+     <string name="home_session_detail">%1$s · %2$s of %3$s</string>
+     <plurals name="home_transfers_failed">
+-        <item quantity="one">%1$d transfer failed</item>
+-        <item quantity="other">%1$d transfers failed</item>
++        <item quantity="one">%1$d upload failed</item>
++        <item quantity="other">%1$d uploads failed</item>
+     </plurals>
+     <plurals name="transfers_more_queued">
+         <item quantity="one">%1$d more not shown</item>
+@@ -89,7 +89,8 @@
+ 
+     <!-- Bottom navigation -->
+     <string name="nav_files">Files</string>
+-    <string name="nav_gallery">Gallery</string>
++    <string name="nav_gallery">Photos</string>
++    <string name="nav_videos">Videos</string>
+     <string name="nav_home">Home</string>
+     <string name="nav_settings">Settings</string>
+ 
+@@ -282,8 +283,8 @@
+ 
+     <!-- Home -->
+     <plurals name="home_active_transfers">
+-        <item quantity="one">%1$d active transfer</item>
+-        <item quantity="other">%1$d active transfers</item>
++        <item quantity="one">%1$d active upload</item>
++        <item quantity="other">%1$d active uploads</item>
+     </plurals>
+     <string name="home_backing_up">Backing up…</string>
+     <string name="home_backup_waiting_charger">Waiting for charger</string>
+@@ -325,8 +326,8 @@
+     <string name="home_status_rebuilding">Rebuilding index…</string>
+     <string name="home_status_syncing">Syncing…</string>
+     <string name="home_switched_drive">Switched to %1$s</string>
+-    <string name="home_transfer_history">Transfer history</string>
+-    <string name="home_transfer_history_subtitle">Uploads and downloads</string>
++    <string name="home_transfer_history">Upload history</string>
++    <string name="home_transfer_history_subtitle">Active and finished uploads</string>
+     <string name="home_waiting_count">%1$d waiting</string>
+ 
+     <!-- Search -->
+@@ -614,24 +615,24 @@
+     <string name="transfer_type_download">Download</string>
+     <string name="transfer_type_restore">Restore</string>
+     <string name="transfer_type_upload">Upload</string>
+-    <string name="transfers">Transfers</string>
++    <string name="transfers">Uploads</string>
+     <string name="transfers_cancel">Cancel all</string>
+-    <string name="transfers_cancel_transfers">Cancel all transfers?</string>
++    <string name="transfers_cancel_transfers">Cancel all uploads?</string>
+     <string name="transfers_clear_finished">Clear finished</string>
+-    <string name="transfers_clear_finished_transfers">Clear finished transfers?</string>
++    <string name="transfers_clear_finished_transfers">Clear finished uploads?</string>
+     <string name="transfers_completed_canceled_entries_removed">Completed and canceled entries are removed from this list. Your files are not affected.</string>
+     <string name="transfers_failed">Failed</string>
+     <string name="transfers_failed_downloads">Failed downloads</string>
+-    <string name="transfers_failed_transfers">Failed transfers</string>
++    <string name="transfers_failed_transfers">Failed uploads</string>
+     <string name="transfers_failed_uploads">Failed uploads</string>
+-    <string name="transfers_no_transfers">No transfers</string>
++    <string name="transfers_no_transfers">No uploads</string>
+     <string name="transfers_pause">Pause all</string>
+     <string name="transfers_queued_running_paused_failed">Queued, running, paused and failed transfers are canceled. Files already uploaded stay in Telegram.</string>
+     <string name="transfers_resume">Resume all</string>
+     <string name="transfers_section_active">Active</string>
+     <string name="transfers_section_finished">Finished</string>
+     <string name="transfers_section_paused">Paused</string>
+-    <string name="transfers_uploads_downloads_appear_here">Uploads and downloads appear here.</string>
++    <string name="transfers_uploads_downloads_appear_here">Your uploads appear here.</string>
+ 
+     <!-- Drives and channels -->
+     <string name="channels_channel_container">channel-container</string>
+@@ -669,7 +670,7 @@
+     <string name="settings_section_about_title">About</string>
+     <string name="settings_section_account_subtitle">Drives, index, log out</string>
+     <string name="settings_section_account_title">Account</string>
+-    <string name="settings_section_advanced_subtitle">Proxy, transfers, debugging</string>
++    <string name="settings_section_advanced_subtitle">Proxy, uploads, debugging</string>
+     <string name="settings_section_advanced_title">Advanced</string>
+     <string name="settings_section_appearance_subtitle">Theme, grid, layout</string>
+     <string name="settings_section_appearance_title">Appearance</string>
+@@ -721,7 +722,7 @@
+     <string name="settings_group_schedule">Schedule</string>
+     <string name="settings_group_rules">Rules</string>
+     <string name="settings_group_network">Network</string>
+-    <string name="settings_group_transfers">Transfers</string>
++    <string name="settings_group_transfers">Uploads</string>
+     <string name="settings_group_debugging">Debugging</string>
+     <string name="settings_backup_interval">Backup interval</string>
+     <string name="settings_folder_unreadable">That folder cannot be read directly</string>
+@@ -737,6 +738,17 @@
+     <string name="settings_start_with_computer_summary">Opens in the tray so backups keep running</string>
+ 
+     <!-- Settings: storage -->
++    <string name="settings_auto_download">Auto-download when opening</string>
++    <string name="settings_auto_download_wifi_only">Auto-download on Wi-Fi only</string>
++    <string-array name="auto_download_limit_labels">
++        <item>Off</item>
++        <item>5 MB</item>
++        <item>10 MB</item>
++        <item>25 MB</item>
++        <item>50 MB</item>
++        <item>100 MB</item>
++        <item>No limit</item>
++    </string-array>
+     <string name="settings_auto_clear_trash">Auto-clear trash</string>
+     <string name="settings_cache_current_size">Currently %1$s</string>
+     <string name="settings_cache_limit">Cache limit</string>
+@@ -860,8 +872,8 @@
+     <string name="settings_proxy">Proxy</string>
+     <string name="settings_proxy_subtitle">Reach Telegram where it is blocked</string>
+     <string name="settings_retry_attempts">Retry attempts</string>
+-    <string name="settings_transfers_wi_fi_only">Transfer on Wi-Fi only</string>
+-    <string name="settings_transfers_wi_fi_only_summary">Applies to all uploads, downloads and backups</string>
++    <string name="settings_transfers_wi_fi_only">Download on Wi-Fi only</string>
++    <string name="settings_transfers_wi_fi_only_summary">Applies to downloads, uploads and backups</string>
+ 
+     <!-- Exclusions -->
+     <string name="exclusions_change_file">Change file</string>
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
 index 9aa147c..210877a 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/permissions/AppPermission.kt
@@ -5467,7 +5542,7 @@ index bc7bc2c..d156962 100644
          } else {
              files { gallery = true }
          }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/common/QuickMediaUploader.kt
 new file mode 100644
 index 0000000..839b7e9
 --- /dev/null
@@ -5509,7 +5584,7 @@ index 0000000..839b7e9
 +    }
 +    queued
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
 new file mode 100644
 index 0000000..44dc918
 --- /dev/null
@@ -6113,7 +6188,7 @@ index d2464da..8eb3174 100644
                  Text(
                      text = Formatters.duration(duration),
                      style = MaterialTheme.typography.labelSmall,
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockCrypto.kt
 new file mode 100644
 index 0000000..bff1d0b
 --- /dev/null
@@ -6171,7 +6246,7 @@ index 0000000..bff1d0b
 +        }.getOrNull()
 +    }
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/HiddenLockUi.kt
 new file mode 100644
 index 0000000..3ef160f
 --- /dev/null
@@ -7053,7 +7128,7 @@ index 06e66b7..a8be346 100644
  
      fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-index 9d020f7..597eb67 100644
+index 9d020f7..ed6dffb 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 @@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
@@ -7114,15 +7189,18 @@ index 9d020f7..597eb67 100644
  import androidx.compose.runtime.setValue
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
-@@ -65,7 +96,6 @@ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+@@ -63,9 +94,9 @@ import com.drdisagree.teledrive.presentation.common.add
+ import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
+ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
  import com.drdisagree.teledrive.presentation.components.ConnectionDot
++import com.drdisagree.teledrive.presentation.platform.LocalAppIcon
  import com.drdisagree.teledrive.presentation.components.DriveAvatarSwitcher
  import com.drdisagree.teledrive.presentation.components.EmptyState
 -import com.drdisagree.teledrive.presentation.components.FileThumbnail
  import com.drdisagree.teledrive.presentation.components.FolderGlyph
  import com.drdisagree.teledrive.presentation.components.HorizontalScrollbar
  import com.drdisagree.teledrive.presentation.components.IconTooltip
-@@ -103,6 +133,13 @@ import com.drdisagree.teledrive.resources.home_section_recent
+@@ -103,6 +134,13 @@ import com.drdisagree.teledrive.resources.home_section_recent
  import com.drdisagree.teledrive.resources.home_section_storage
  import com.drdisagree.teledrive.resources.home_see_all
  import org.jetbrains.compose.resources.stringResource
@@ -7136,7 +7214,7 @@ index 9d020f7..597eb67 100644
  import org.koin.compose.viewmodel.koinViewModel
  
  @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@@ -168,6 +205,33 @@ fun HomeScreen(
+@@ -168,6 +206,33 @@ fun HomeScreen(
      }
  
      val snackbarHostState = remember { SnackbarHostState() }
@@ -7170,7 +7248,7 @@ index 9d020f7..597eb67 100644
      val status = rememberConnectionStatus(
          offline = state.offline,
          connection = state.connection,
-@@ -177,65 +241,7 @@ fun HomeScreen(
+@@ -177,65 +242,7 @@ fun HomeScreen(
      CollectSnackbarMessages(viewModel.messages, snackbarHostState)
  
      GlassScaffold(
@@ -7237,7 +7315,7 @@ index 9d020f7..597eb67 100644
      ) { padding ->
          if (state.loading) {
              HomeSkeleton(
-@@ -261,6 +267,33 @@ fun HomeScreen(
+@@ -261,6 +268,33 @@ fun HomeScreen(
                  ),
                  verticalArrangement = Arrangement.spacedBy(16.dp)
              ) {
@@ -7271,7 +7349,7 @@ index 9d020f7..597eb67 100644
                  if (state.missingPermissions.isNotEmpty()) {
                      item(key = "permissions") {
                          Column(Modifier.animateItem()) {
-@@ -275,22 +308,9 @@ fun HomeScreen(
+@@ -275,22 +309,9 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7297,7 +7375,7 @@ index 9d020f7..597eb67 100644
                      }
                  }
                  if (pendingSync.visible) {
-@@ -300,119 +320,135 @@ fun HomeScreen(
+@@ -300,119 +321,135 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7529,7 +7607,7 @@ index 9d020f7..597eb67 100644
                  if (state.totalFiles == 0 && !state.rebuilding && state.favoriteFolders.isEmpty()) {
                      item(key = "empty") {
                          Column(Modifier.animateItem()) {
-@@ -426,23 +462,392 @@ fun HomeScreen(
+@@ -426,23 +463,383 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7565,22 +7643,11 @@ index 9d020f7..597eb67 100644
 +        modifier = Modifier.fillMaxWidth(),
 +        verticalAlignment = Alignment.CenterVertically
 +    ) {
-+        Box(
-+            modifier = Modifier
++        LocalAppIcon.current(
++            Modifier
 +                .size(44.dp)
 +                .clip(RoundedCornerShape(14.dp))
-+                .background(
-+                    Brush.linearGradient(listOf(Color(0xFF43B0FF), Color(0xFF1D82D8)))
-+                ),
-+            contentAlignment = Alignment.Center
-+        ) {
-+            Icon(
-+                imageVector = Icons.Filled.Cloud,
-+                contentDescription = null,
-+                tint = Color(0xFF062038),
-+                modifier = Modifier.size(24.dp)
-+            )
-+        }
++        )
 +        Spacer(Modifier.width(12.dp))
 +        Column(modifier = Modifier.weight(1f)) {
 +            Text(
@@ -7632,15 +7699,17 @@ index 9d020f7..597eb67 100644
 +
 +@Composable
 +private fun HomeHeroCard(totalFiles: Int, usedBytes: Long) {
++    val primary = MaterialTheme.colorScheme.primary
++    val heroColors = if (primary.red > primary.blue && primary.red > 0.5f) {
++        listOf(Color(0xFF5C112B), Color(0xFFD8315B), Color(0xFFFF7A45))
++    } else {
++        listOf(primary.copy(alpha = 0.85f), primary, MaterialTheme.colorScheme.tertiary)
++    }
 +    Box(
 +        modifier = Modifier
 +            .fillMaxWidth()
 +            .clip(RoundedCornerShape(22.dp))
-+            .background(
-+                Brush.linearGradient(
-+                    colors = listOf(Color(0xFF1762A6), Color(0xFF2C96E8), Color(0xFF1384B8))
-+                )
-+            )
++            .background(Brush.linearGradient(colors = heroColors))
 +            .padding(horizontal = 22.dp, vertical = 20.dp)
 +    ) {
 +        Column {
@@ -7730,13 +7799,13 @@ index 9d020f7..597eb67 100644
 +            modifier = Modifier
 +                .size(38.dp)
 +                .clip(CircleShape)
-+                .background(Color(0x332D82E6)),
++                .background(MaterialTheme.colorScheme.primaryContainer),
 +            contentAlignment = Alignment.Center
 +        ) {
 +            Icon(
 +                imageVector = Icons.Filled.Link,
 +                contentDescription = null,
-+                tint = Color(0xFF4AA8FF),
++                tint = MaterialTheme.colorScheme.primary,
 +                modifier = Modifier.size(20.dp)
 +            )
 +        }
@@ -7778,8 +7847,8 @@ index 9d020f7..597eb67 100644
 +    val kind: String
 +    when (file.category) {
 +        FileCategory.VIDEO -> {
-+            tileColor = Color(0x3D2D82E6)
-+            iconTint = Color(0xFF56B4FF)
++            tileColor = MaterialTheme.colorScheme.primaryContainer
++            iconTint = MaterialTheme.colorScheme.primary
 +            icon = Icons.Filled.PlayArrow
 +            kind = "Video"
 +        }
@@ -7935,7 +8004,7 @@ index 9d020f7..597eb67 100644
 +}
 +
  private val AVATAR_SIZE = 32.dp
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
 index 0000000..b565a03
 --- /dev/null
@@ -8815,7 +8884,7 @@ index 0000000..b565a03
 +        }
 +    }
 +}
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
 index 0000000..569fe94
 --- /dev/null
@@ -10160,7 +10229,7 @@ index ddf2881..64d46d4 100644
      val wifiOnly: Boolean = false,
      val finishing: Boolean = false
  )
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/LocalVideoThumbPicker.kt
 new file mode 100644
 index 0000000..22fd2a7
 --- /dev/null
@@ -10201,7 +10270,7 @@ index 0d87251..cfd82bd 100644
  }
  
  val LocalMultiFilePicker = staticCompositionLocalOf<MultiFilePicker> {
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformAppUpdater.kt
 new file mode 100644
 index 0000000..51eb654
 --- /dev/null
@@ -10225,7 +10294,7 @@ index 0000000..51eb654
 +val LocalYtDlpUpdater = staticCompositionLocalOf<YtDlpUpdater?> { null }
 +
 +val LocalYtDlpVersionProvider = staticCompositionLocalOf<YtDlpVersionProvider?> { null }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/PlatformHaptics.kt
 new file mode 100644
 index 0000000..cea2a03
 --- /dev/null
@@ -10237,7 +10306,7 @@ index 0000000..cea2a03
 +
 +/** Triggers a crisp, short tactile tick (Vibrator EFFECT_TICK on Android). */
 +val LocalHapticTick = staticCompositionLocalOf<() -> Unit> { {} }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoExtractor.kt
 new file mode 100644
 index 0000000..28f351b
 --- /dev/null
@@ -10257,7 +10326,7 @@ index 0000000..28f351b
 +typealias RemoteVideoExtractor = suspend (url: String) -> ExtractedVideoResult?
 +
 +val LocalRemoteVideoExtractor = staticCompositionLocalOf<RemoteVideoExtractor?> { null }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
 new file mode 100644
 index 0000000..e6d7358
 --- /dev/null
@@ -10290,7 +10359,7 @@ index 0000000..e6d7358
 +val LocalRemoteVideoPreview = staticCompositionLocalOf<RemoteVideoPreviewComposable?> { null }
 +
 +val LocalRemoteFullscreenPlayer = staticCompositionLocalOf<RemoteFullscreenPlayerComposable?> { null }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
 new file mode 100644
 index 0000000..dfde721
 --- /dev/null
@@ -10371,7 +10440,7 @@ index 6c857ca..992fc12 100644
                  .distinctUntilChanged()
                  .flatMapLatest { (latest, incoming) ->
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
-index 7c3c6e2..85b6dfa 100644
+index 7c3c6e2..6383706 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/FloatingNavigationBar.kt
 @@ -2,8 +2,11 @@ package com.drdisagree.teledrive.presentation.scaffold
@@ -10571,7 +10640,7 @@ index 7c3c6e2..85b6dfa 100644
 +                                if (isDarkBar) {
 +                                    Modifier
 +                                        .background(
-+                                            color = Color(0xFF284C6E).copy(alpha = 0.88f),
++                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
 +                                            shape = CircleShape
 +                                        )
 +                                        .border(
@@ -10582,12 +10651,12 @@ index 7c3c6e2..85b6dfa 100644
 +                                } else {
 +                                    Modifier
 +                                        .background(
-+                                            color = Color(0xFFB3D8FF),
++                                            color = MaterialTheme.colorScheme.primaryContainer,
 +                                            shape = CircleShape
 +                                        )
 +                                        .border(
 +                                            width = 1.dp,
-+                                            color = Color(0xFF0077CC).copy(alpha = 0.30f),
++                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
 +                                            shape = CircleShape
 +                                        )
 +                                }
@@ -10730,7 +10799,7 @@ index 85ed611..f6b0dc0 100644
                  }
              }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
-index 7dd3be2..607d883 100644
+index 7dd3be2..6feade8 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationBarContainer.kt
 @@ -1,17 +1,20 @@
@@ -10762,7 +10831,7 @@ index 7dd3be2..607d883 100644
 +    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
      if (backdrop == null) {
 +        val barColor = if (isDark) {
-+            Color(0xFF13202D).copy(alpha = 0.88f)
++            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
 +        } else {
 +            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f)
 +        }
@@ -10791,7 +10860,7 @@ index 7dd3be2..607d883 100644
 +private val BAR_CORNER = 36.dp
  private val BAR_MARGIN = 12.dp
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
-index 9016c68..759d7dd 100644
+index 9016c68..63e318c 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/scaffold/NavigationPillItem.kt
 @@ -1,18 +1,12 @@
@@ -10828,13 +10897,12 @@ index 9016c68..759d7dd 100644
  import androidx.compose.ui.unit.dp
  import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
  import org.jetbrains.compose.resources.stringResource
-@@ -35,44 +33,37 @@ internal fun NavigationPillItem(
+@@ -35,44 +33,36 @@ internal fun NavigationPillItem(
      onClick: () -> Unit,
      modifier: Modifier = Modifier
  ) {
-+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-+    val activeTint = if (isDark) Color(0xFF56B4FF) else Color(0xFF0060B8)
-+    val inactiveTint = if (isDark) Color(0xFF9EB0C4) else MaterialTheme.colorScheme.onSurfaceVariant
++    val activeTint = MaterialTheme.colorScheme.primary
++    val inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant
      val contentColor by animateColorAsState(
 -        targetValue = if (selected) {
 -            MaterialTheme.colorScheme.onSecondaryContainer
@@ -11680,7 +11748,7 @@ index 2dfad09..968ce36 100644
                  itemsIndexed(
                      state.rows,
                      key = { _, row -> row.key }
-diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 new file mode 100644
 index 0000000..1e2ec10
 --- /dev/null
