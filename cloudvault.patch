@@ -8429,7 +8429,7 @@ index 0000000..a75f93f
 +}
 diff --git a/working_dir/c_c20cc25b09e0acea/artifacts/file_generation/ttl=63d/intermediate/claude_audit_test/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..7690210
+index 0000000..569fe94
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 @@ -0,0 +1,976 @@
@@ -8737,7 +8737,7 @@ index 0000000..7690210
 +                val body = readBoundedText(conn, MAX_PLAYLIST_BYTES)
 +                if (!body.contains("#EXTINF:")) return@runCatching null
 +                var total = 0.0
-+                val rx = Regex("#EXTINF:([0-9]+(?:\.[0-9]+)?)")
++                val rx = Regex("""#EXTINF:([0-9]+(?:\.[0-9]+)?)""")
 +                for (m in rx.findAll(body)) {
 +                    total += m.groupValues[1].toDoubleOrNull() ?: 0.0
 +                }
