@@ -1,9 +1,23 @@
 diff --git a/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..574a39b
+index 0000000..be5ac0d
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,22 @@
++## v5.0.7 (Build 30)
++- Auto video-frame thumbnail fallback for URL previews when og:image is blocked or unavailable
++- Improved WebView stream sniffer (preserves request headers, detects disguised playlists, adds .ts/.m4s parent playlist fallback)
++- Added Clear all button next to Close in Fetch Video from URL dialog
++- Fixed Settings cache size to report live disk bytes and prune stale entries; removed separate Clear thumbnails row
++- Added custom video thumbnail picker to Home Upload button and cleaned up cancelled un-uploaded local files
++- Wired full MX-style gestures (brightness, volume, seek, double-tap, hold-speed) into URL fullscreen player
++- Moved URL downloads/uploads to background RemoteUrlDownloadManager with instant popup close, live Home/Videos progress banner, and immediate socket cancellation
++- Replaced confusing Trash restore icon with clear Restore icon
++- Fixed Videos and Photos snackbar double bottom padding so messages sit cleanly at the bottom
++- Added functional Pull-to-Refresh on Home screen synced with Telegram cloud
++- Fixed in-app Clear cache to clear parts/WebView/Coil/APK cache completely and report true total cacheDir size
++- Reduced StreamingService idle timeout from 5 minutes to 30 seconds to save background battery
++
 +# CloudVault v5.0.6
 +
 +## Highlights
@@ -391,6 +405,21 @@ index de73d5c..2937037 100644
                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                      add(AnimatedImageDecoder.Factory())
                  } else {
+diff --git a/android/src/main/java/com/drdisagree/teledrive/core/media/StreamingService.kt b/android/src/main/java/com/drdisagree/teledrive/core/media/StreamingService.kt
+index 3067cd4..8b4ebe5 100644
+--- a/android/src/main/java/com/drdisagree/teledrive/core/media/StreamingService.kt
++++ b/android/src/main/java/com/drdisagree/teledrive/core/media/StreamingService.kt
+@@ -89,8 +89,8 @@ class StreamingService : Service() {
+         private const val ACTION_STOP = "com.drdisagree.teledrive.STOP_STREAMING"
+         private const val EXTRA_NAME = "name"
+         private const val REQUEST_STOP = 1
+-        private const val CHECK_INTERVAL_MS = 30_000L
+-        private const val IDLE_TIMEOUT_MS = 5 * 60_000L
++        private const val CHECK_INTERVAL_MS = 10_000L
++        private const val IDLE_TIMEOUT_MS = 30_000L
+ 
+         fun start(context: Context, fileName: String) {
+             ContextCompat.startForegroundService(
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt b/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt
 index f3b7c00..86967df 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/permissions/AndroidPermissionChecker.kt
@@ -865,7 +894,7 @@ index 0000000..8a53679
 +    }
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
-index 3c038e8..b9c31d7 100644
+index 3c038e8..eed238c 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidPlatformProviders.kt
 @@ -27,6 +27,7 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
@@ -925,12 +954,13 @@ index 3c038e8..b9c31d7 100644
              contentDescription = null,
              modifier = modifier
          )
-@@ -237,6 +244,15 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
+@@ -237,6 +244,16 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
          LocalPlatformScreens provides AndroidPlatformScreens,
          LocalPlatformCapabilities provides capabilities,
          LocalLauncherIconOptions provides AndroidLauncherIconOptions.takeUnless { capabilities.usesRemoteControl },
 +        LocalRemoteVideoPreview provides { url, title, headers, mod, onThumb -> AndroidRemoteVideoPreview(url, title, headers, mod, onThumb) },
 +        LocalRemoteFullscreenPlayer provides { qs, sel, title, onSel, onThumb, onClose -> AndroidRemoteFullscreenPlayer(qs, sel, title, onSel, onThumb, onClose) },
++        LocalRemoteStreamFrameExtractor provides { url, isHls, headers -> extractRemoteStreamFrame(url, isHls, headers) },
 +        LocalHapticTick provides { performCrispHapticTick(context) },
 +        LocalAppUpdateInstaller provides { apkUrl, ver, onProg -> AndroidAppUpdateInstaller.downloadAndInstall(context, apkUrl, ver, onProg) },
 +        LocalYtDlpUpdater provides { AndroidYtDlpExtractor.updateYtDlp(context) },
@@ -943,14 +973,19 @@ index 3c038e8..b9c31d7 100644
          content()
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
 new file mode 100644
-index 0000000..a0dff0a
+index 0000000..1a56113
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoPreview.kt
-@@ -0,0 +1,1080 @@
+@@ -0,0 +1,1239 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.content.pm.ActivityInfo
 +import android.graphics.Bitmap
++import android.view.WindowManager
++import android.media.MediaMetadataRetriever
++import android.webkit.CookieManager
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
 +import android.net.Uri
 +import android.view.Gravity
 +import android.view.TextureView
@@ -1042,6 +1077,7 @@ index 0000000..a0dff0a
 +import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 +import androidx.media3.ui.AspectRatioFrameLayout
 +import com.drdisagree.teledrive.presentation.common.Formatters
++import com.drdisagree.teledrive.presentation.preview.PlayerGestureArea
 +import com.drdisagree.teledrive.presentation.preview.PlayerControls
 +import com.drdisagree.teledrive.presentation.preview.PlayerResizeMode
 +import com.drdisagree.teledrive.presentation.preview.PlayerSession
@@ -1586,6 +1622,11 @@ index 0000000..a0dff0a
 +        controller?.hide(WindowInsetsCompat.Type.systemBars())
 +        onDispose {
 +            controller?.show(WindowInsetsCompat.Type.systemBars())
++            if (window != null && window.attributes.screenBrightness >= 0f) {
++                window.attributes = window.attributes.apply {
++                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
++                }
++            }
 +            if (activity != null && activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
 +                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 +            }
@@ -1599,21 +1640,60 @@ index 0000000..a0dff0a
 +            decorFitsSystemWindows = false
 +        )
 +    ) {
++        var preHoldSpeed by remember { mutableStateOf<Float?>(null) }
 +        Box(
 +            modifier = Modifier
 +                .fillMaxSize()
 +                .background(Color.Black)
-+                .clickable(
-+                    interactionSource = remember { MutableInteractionSource() },
-+                    indication = null
-+                ) {
-+                    if (!locked) chromeVisible = !chromeVisible
-+                }
 +        ) {
 +            AspectCorrectVideoTexture(
 +                player = player,
 +                resizeMode = session.resizeMode,
 +                onTextureReady = { textureViewRef = it },
++                modifier = Modifier.fillMaxSize()
++            )
++
++            PlayerGestureArea(
++                onTap = {
++                    if (!locked) chromeVisible = !chromeVisible
++                },
++                onAdjustStart = {
++                    if (chromeVisible) chromeVisible = false
++                },
++                onDoubleTapSeek = { deltaMs ->
++                    if (!locked) {
++                        val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
++                        val dur = player.duration
++                        player.seekTo(if (dur > 0L) target.coerceAtMost(dur) else target)
++                    }
++                },
++                onDoubleTapTogglePlay = {
++                    if (!locked) {
++                        if (player.isPlaying) player.pause() else player.play()
++                    }
++                },
++                getPlaybackPositionMs = { player.currentPosition.coerceAtLeast(0L) },
++                getPlaybackDurationMs = { player.duration.coerceAtLeast(0L) },
++                onSeekCommit = { targetMs ->
++                    if (!locked) {
++                        val dur = player.duration
++                        player.seekTo(if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L))
++                    }
++                },
++                onHoldSpeedChanged = { holdSpeed ->
++                    if (!locked) {
++                        if (holdSpeed != null) {
++                            if (preHoldSpeed == null) preHoldSpeed = player.playbackParameters.speed
++                            player.setPlaybackSpeed(holdSpeed)
++                        } else {
++                            val restore = preHoldSpeed ?: 1f
++                            preHoldSpeed = null
++                            player.setPlaybackSpeed(restore)
++                        }
++                    }
++                },
++                dragEnabled = !locked,
++                chromeVisible = chromeVisible,
 +                modifier = Modifier.fillMaxSize()
 +            )
 +
@@ -2027,12 +2107,121 @@ index 0000000..a0dff0a
 +        }
 +    }
 +}
++
++
++/**
++ * Extracts a JPEG video frame directly from a remote MP4/HLS stream using MediaMetadataRetriever.
++ * If the stream is an HLS playlist (.m3u8) and MediaMetadataRetriever cannot decode the playlist URL
++ * directly on an OEM device, falls back to extracting a frame from the first media segment URL.
++ */
++suspend fun extractRemoteStreamFrame(
++    streamUrl: String,
++    isHls: Boolean,
++    headers: Map<String, String>
++): ByteArray? = withContext(Dispatchers.IO) {
++    val safeHeaders = buildMap {
++        headers.forEach { (k, v) ->
++            if (k.isNotBlank() && v.isNotBlank()) put(k, v)
++        }
++        if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
++            put("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
++        }
++        if (keys.none { it.equals("Cookie", ignoreCase = true) }) {
++            runCatching { CookieManager.getInstance().getCookie(streamUrl) }
++                .getOrNull()
++                ?.takeIf { it.isNotBlank() }
++                ?.let { put("Cookie", it) }
++        }
++    }
++
++    fun tryRetrieve(targetUrl: String): ByteArray? {
++        val retriever = MediaMetadataRetriever()
++        return try {
++            retriever.setDataSource(targetUrl, safeHeaders)
++            val raw = retriever.getFrameAtTime(3_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
++                ?: retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
++                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
++                ?: return null
++            try {
++                val maxW = 640
++                val scaled = if (raw.width > maxW && raw.width > 0 && raw.height > 0) {
++                    val h = ((raw.height.toLong() * maxW) / raw.width).toInt().coerceAtLeast(1)
++                    Bitmap.createScaledBitmap(raw, maxW, h, true)
++                } else {
++                    raw
++                }
++                val baos = ByteArrayOutputStream()
++                scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
++                if (scaled !== raw) scaled.recycle()
++                baos.toByteArray().takeIf { it.size >= 512 }
++            } finally {
++                raw.recycle()
++            }
++        } catch (_: Throwable) {
++            null
++        } finally {
++            runCatching { retriever.release() }
++        }
++    }
++
++    // Attempt 1: direct stream URL (works on MP4 and most Android HLS implementations)
++    tryRetrieve(streamUrl)?.let { return@withContext it }
++
++    // Attempt 2: for HLS playlists, fetch first media segment URL and extract a frame from it
++    if (isHls || streamUrl.contains(".m3u8", ignoreCase = true)) {
++        val firstSegUrl = runCatching {
++            val conn = (java.net.URL(streamUrl).openConnection() as java.net.HttpURLConnection).apply {
++                connectTimeout = 10_000
++                readTimeout = 10_000
++                instanceFollowRedirects = true
++                safeHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
++            }
++            try {
++                if (conn.responseCode !in 200..299) return@runCatching null
++                val text = conn.inputStream.bufferedReader().use { it.readText() }
++                val baseUri = java.net.URI(conn.url.toString())
++                val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
++                // Prefer first non-comment media segment; if master playlist, pick first variant then first segment
++                val firstEntry = lines.firstOrNull { !it.startsWith("#") } ?: return@runCatching null
++                val resolvedFirst = baseUri.resolve(firstEntry).toString()
++                if (resolvedFirst.contains(".m3u8", ignoreCase = true)) {
++                    val vConn = (java.net.URL(resolvedFirst).openConnection() as java.net.HttpURLConnection).apply {
++                        connectTimeout = 10_000
++                        readTimeout = 10_000
++                        instanceFollowRedirects = true
++                        safeHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
++                    }
++                    try {
++                        if (vConn.responseCode !in 200..299) return@runCatching null
++                        val vText = vConn.inputStream.bufferedReader().use { it.readText() }
++                        val vBase = java.net.URI(vConn.url.toString())
++                        val seg = vText.lineSequence().map { it.trim() }
++                            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
++                            ?: return@runCatching null
++                        vBase.resolve(seg).toString()
++                    } finally {
++                        runCatching { vConn.disconnect() }
++                    }
++                } else {
++                    resolvedFirst
++                }
++            } finally {
++                runCatching { conn.disconnect() }
++            }
++        }.getOrNull()
++
++        if (!firstSegUrl.isNullOrBlank()) {
++            tryRetrieve(firstSegUrl)?.let { return@withContext it }
++        }
++    }
++    null
++}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..6d8c0dc
+index 0000000..c895549
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,607 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.annotation.SuppressLint
@@ -2271,13 +2460,19 @@ index 0000000..6d8c0dc
 +    return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host
 +}
 +
-+private fun isCandidateForHeaderProbe(url: String): Boolean {
++private fun isCandidateForHeaderProbe(url: String, acceptHeader: String = ""): Boolean {
 +    val lower = url.lowercase()
++    val accept = acceptHeader.lowercase()
 +    if (AD_OR_TRACKER_REGEX.containsMatchIn(lower)) return false
-+    if (STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(lower)) return false
++    // Skip real browser <img>, <link rel=stylesheet>, and font loads; allow XHR/fetch (*/*) even on disguised extensions
++    if (accept.startsWith("image/") || accept.startsWith("text/css") || accept.startsWith("font/")) return false
++    val isXhrOrFetch = accept.isBlank() || accept == "*/*" || accept.contains("mpegurl") || accept.contains("octet-stream")
++    if (!isXhrOrFetch && STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(lower)) return false
 +    val pathPart = lower.substringBefore('?').substringBefore('#')
-+    if (pathPart.endsWith(".ts") || pathPart.endsWith(".m4s") || pathPart.endsWith(".html") ||
-+        pathPart.endsWith(".htm") || pathPart.endsWith(".map")) return false
++    if (pathPart.endsWith(".css") || pathPart.endsWith(".woff") || pathPart.endsWith(".woff2") ||
++        pathPart.endsWith(".ttf") || pathPart.endsWith(".svg") || pathPart.endsWith(".ico") ||
++        pathPart.endsWith(".ts") || pathPart.endsWith(".m4s") || pathPart.endsWith(".map")) return false
++    if (!isXhrOrFetch && (pathPart.endsWith(".html") || pathPart.endsWith(".htm"))) return false
 +    if (lower.contains("favicon") || lower.contains("analytics") || lower.contains("beacon") ||
 +        lower.contains("/collect") || lower.contains("manifest.json") ||
 +        lower.contains("sprite") || lower.contains("/thumbs/")) return false
@@ -2337,6 +2532,16 @@ index 0000000..6d8c0dc
 +
 +                fun buildHeaders(clean: String, referer: String?, extraHeaders: Map<String, String>): Map<String, String> {
 +                    val headers = linkedMapOf<String, String>()
++                    extraHeaders.forEach { (k, v) ->
++                        val kl = k.lowercase()
++                        if (k.isNotBlank() && v.isNotBlank() &&
++                            kl != "host" && kl != "content-length" && kl != "range" &&
++                            kl != "accept-encoding" && kl != "connection" &&
++                            kl != "referer" && kl != "origin" && kl != "user-agent" && kl != "cookie"
++                        ) {
++                            headers[k] = v
++                        }
++                    }
 +                    if (chromeUa.isNotBlank()) headers["User-Agent"] = chromeUa
 +                    val ref = extraHeaders["Referer"] ?: extraHeaders["referer"] ?: referer ?: pageUrl
 +                    if (ref.isNotBlank()) headers["Referer"] = ref
@@ -2594,8 +2799,25 @@ index 0000000..6d8c0dc
 +                                extraHeaders = reqHeaders,
 +                                bypassUrlRegex = true
 +                            )
-+                        } else if (isCandidateForHeaderProbe(full)) {
-+                            // Background 64-byte Content-Type + #EXTM3U peek for disguised/tokenized HLS & MP4 links
++                        } else if ((full.substringBefore('?').endsWith(".ts", ignoreCase = true) ||
++                                full.substringBefore('?').endsWith(".m4s", ignoreCase = true)) && seen.isEmpty()
++                        ) {
++                            // Live HLS segments are playing but master/media playlist was missed — probe parent playlist candidates
++                            val basePath = full.substringBefore('?').substringBeforeLast('/')
++                            val querySuffix = full.substringAfter('?', "").takeIf { it.isNotBlank() }?.let { "?$it" } ?: ""
++                            if (basePath.startsWith("http", ignoreCase = true)) {
++                                listOf("master.m3u8", "index.m3u8", "playlist.m3u8").forEach { name ->
++                                    probeObfuscatedStream("$basePath/$name$querySuffix", reqHeaders)
++                                }
++                                val parentPath = basePath.substringBeforeLast('/', "")
++                                if (parentPath.startsWith("http", ignoreCase = true) && parentPath.count { it == '/' } >= 3) {
++                                    listOf("master.m3u8", "index.m3u8", "playlist.m3u8").forEach { name ->
++                                        probeObfuscatedStream("$parentPath/$name$querySuffix", reqHeaders)
++                                    }
++                                }
++                            }
++                        } else if (isCandidateForHeaderProbe(full, accept)) {
++                            // Background Content-Type + #EXTM3U peek for disguised/tokenized HLS & MP4 links
 +                            probeObfuscatedStream(full, reqHeaders)
 +                        }
 +                        return null
@@ -3173,7 +3395,7 @@ index b6c189d..6bc3b10 100644
                          Text(
                              text = Formatters.duration(scrubTarget?.toLong() ?: position),
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt
-index 9d9ee8a..9acc77f 100644
+index 9d9ee8a..4c2bac1 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/preview/PlayerGestures.kt
 @@ -7,10 +7,18 @@ import androidx.activity.compose.LocalActivity
@@ -3196,14 +3418,17 @@ index 9d9ee8a..9acc77f 100644
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.runtime.getValue
-@@ -21,26 +29,49 @@ import androidx.compose.runtime.rememberUpdatedState
+@@ -21,50 +29,85 @@ import androidx.compose.runtime.rememberUpdatedState
  import androidx.compose.runtime.setValue
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
 +import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.input.pointer.pointerInput
 +import androidx.compose.ui.input.pointer.positionChange
++import android.view.Window
  import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalView
++import androidx.compose.ui.window.DialogWindowProvider
  import androidx.compose.ui.semantics.onClick
  import androidx.compose.ui.semantics.semantics
 +import androidx.compose.ui.text.font.FontWeight
@@ -3248,8 +3473,13 @@ index 9d9ee8a..9acc77f 100644
      dragEnabled: Boolean,
      chromeVisible: Boolean,
      modifier: Modifier = Modifier
-@@ -49,6 +80,12 @@ fun PlayerGestureArea(
+ ) {
+     val context = LocalContext.current
      val activity = LocalActivity.current
++    val hostView = LocalView.current
++    val targetWindow = remember(hostView, activity) {
++        (hostView.parent as? DialogWindowProvider)?.window ?: activity?.window
++    }
      val tap by rememberUpdatedState(onTap)
      val adjustStart by rememberUpdatedState(onAdjustStart)
 +    val doubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
@@ -3261,9 +3491,11 @@ index 9d9ee8a..9acc77f 100644
  
      val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
      val maxVolume = remember(audioManager) {
-@@ -57,14 +94,13 @@ fun PlayerGestureArea(
+         (audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 1).coerceAtLeast(1)
+     }
  
-     var brightness by remember(activity) { mutableFloatStateOf(systemBrightness(activity)) }
+-    var brightness by remember(activity) { mutableFloatStateOf(systemBrightness(activity)) }
++    var brightness by remember(activity, targetWindow) { mutableFloatStateOf(systemBrightness(activity, targetWindow)) }
      var volume by remember(audioManager) {
 -        mutableFloatStateOf(
 -            currentVolume(
@@ -3281,7 +3513,7 @@ index 9d9ee8a..9acc77f 100644
  
      LaunchedEffect(chromeVisible) {
          if (chromeVisible) adjustment = null
-@@ -88,38 +124,155 @@ fun PlayerGestureArea(
+@@ -88,38 +131,155 @@ fun PlayerGestureArea(
                      }
                  }
                  .pointerInput(Unit) {
@@ -3400,7 +3632,7 @@ index 9d9ee8a..9acc77f 100644
 +                                        val travel = (size.height * DRAG_RANGE).coerceAtLeast(1f)
 +                                        val step = -delta.y / travel
 +                                        brightness = (brightness + step).coerceIn(MIN_BRIGHTNESS, 1f)
-+                                        applyBrightness(activity, brightness)
++                                        applyBrightness(targetWindow, brightness)
 +                                        adjustment = AdjustmentLevel(Adjustment.BRIGHTNESS, brightness)
 +                                    }
 +
@@ -3462,7 +3694,7 @@ index 9d9ee8a..9acc77f 100644
          AnimatedVisibility(
              visible = adjustment != null,
              enter = fadeIn(),
-@@ -128,6 +281,70 @@ fun PlayerGestureArea(
+@@ -128,6 +288,70 @@ fun PlayerGestureArea(
          ) {
              adjustment?.let { AdjustmentHud(it) }
          }
@@ -3533,7 +3765,30 @@ index 9d9ee8a..9acc77f 100644
      }
  }
  
-@@ -155,3 +372,5 @@ private const val DRAG_RANGE = 0.7f
+@@ -136,8 +360,8 @@ private fun currentVolume(audioManager: AudioManager?, maxVolume: Int): Float {
+     return (current.toFloat() / maxVolume).coerceIn(0f, 1f)
+ }
+ 
+-private fun systemBrightness(activity: Activity?): Float {
+-    val override = activity?.window?.attributes?.screenBrightness ?: -1f
++private fun systemBrightness(activity: Activity?, targetWindow: Window? = activity?.window): Float {
++    val override = targetWindow?.attributes?.screenBrightness ?: -1f
+     if (override >= 0f) return override
+     val resolver = activity?.contentResolver ?: return DEFAULT_BRIGHTNESS
+     val value = runCatching {
+@@ -146,12 +370,14 @@ private fun systemBrightness(activity: Activity?): Float {
+     return (value / MAX_SYSTEM_BRIGHTNESS).coerceIn(0f, 1f)
+ }
+ 
+-private fun applyBrightness(activity: Activity?, value: Float) {
+-    val window = activity?.window ?: return
+-    window.attributes = window.attributes.apply { screenBrightness = value }
++private fun applyBrightness(window: Window?, value: Float) {
++    val w = window ?: return
++    w.attributes = w.attributes.apply { screenBrightness = value }
+ }
+ 
+ private const val DRAG_RANGE = 0.7f
  private const val DEFAULT_BRIGHTNESS = 0.5f
  private const val MAX_SYSTEM_BRIGHTNESS = 255f
  private const val HUD_TIMEOUT_MS = 900L
@@ -3953,17 +4208,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..c7cb36a 100644
+index f1acc86..097ba14 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.6"
++appVersion = "5.0.7"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "29"
++appVersionCode = "30"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -4868,11 +5123,131 @@ index ae511a7..92b1666 100644
          const val TIMEOUT_MS = 15_000
      }
  }
+diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/CacheRepositoryImpl.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/CacheRepositoryImpl.kt
+index 7a0999e..c24ff54 100644
+--- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/CacheRepositoryImpl.kt
++++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/CacheRepositoryImpl.kt
+@@ -30,16 +30,43 @@ class CacheRepositoryImpl(
+     override fun observeStats(): Flow<CacheStats> = stats
+ 
+     override suspend fun refreshStats(): Unit = withContext(Dispatchers.IO) {
++        val previewBytes = liveSizeAndPrune(CacheEntryType.PREVIEW)
++        val streamBytes = liveSizeAndPrune(CacheEntryType.STREAM)
++        val dbTempBytes = liveSizeAndPrune(CacheEntryType.TEMP)
++        val liveThumbBytes = storageInspector.directorySize(thumbnailDir())
++        if (liveThumbBytes == 0L && thumbnailDao.totalSizeBytes() > 0L) {
++            thumbnailDao.deleteAll()
++            thumbnailMemoryCache.clear()
++        }
++        val totalCacheDirBytes = storageInspector.directorySize(storagePaths.cacheDir)
++        val trackedKnown = liveThumbBytes + previewBytes + streamBytes
++        val rawTempBytes = dbTempBytes + stagingSize() + partSize() +
++                storageInspector.directorySize(uploadThumbsDir()) +
++                storageInspector.directorySize(remoteUrlStagingDir()) +
++                storageInspector.directorySize(remoteUrlDownloadsDir())
++        val unattributedCacheBytes = (totalCacheDirBytes - trackedKnown - rawTempBytes).coerceAtLeast(0L)
+         stats.value = CacheStats(
+-            thumbnailBytes = thumbnailDao.totalSizeBytes(),
+-            previewBytes = cacheDao.sizeByType(CacheEntryType.PREVIEW),
+-            streamBytes = cacheDao.sizeByType(CacheEntryType.STREAM),
+-            tempBytes = cacheDao.sizeByType(CacheEntryType.TEMP) + stagingSize() + partSize() +
+-                    storageInspector.directorySize(uploadThumbsDir()),
++            thumbnailBytes = liveThumbBytes,
++            previewBytes = previewBytes,
++            streamBytes = streamBytes,
++            tempBytes = rawTempBytes + unattributedCacheBytes,
+             tdlibBytes = storageInspector.directorySize(tdlibFilesDir())
+         )
+     }
+ 
++    private suspend fun liveSizeAndPrune(type: CacheEntryType): Long {
++        var total = 0L
++        for (entry in cacheDao.byType(type)) {
++            val f = File(entry.path)
++            if (f.exists() && f.isFile) {
++                total += f.length()
++            } else {
++                cacheDao.delete(entry.path)
++            }
++        }
++        return total
++    }
++
+     override suspend fun clearThumbnails(): Unit = withContext(Dispatchers.IO) {
+         thumbnailDir().deleteRecursively()
+         thumbnailDao.deleteAll()
+@@ -59,8 +86,11 @@ class CacheRepositoryImpl(
+     override suspend fun clearTemp(): Unit = withContext(Dispatchers.IO) {
+         clearType(CacheEntryType.TEMP)
+         stagingDir().deleteRecursively()
++        partsDir().deleteRecursively()
+         assemblyDir().deleteRecursively()
+         uploadThumbsDir().deleteRecursively()
++        remoteUrlStagingDir().deleteRecursively()
++        remoteUrlDownloadsDir().deleteRecursively()
+         refreshStats()
+     }
+ 
+@@ -69,6 +99,10 @@ class CacheRepositoryImpl(
+         clearType(CacheEntryType.PREVIEW)
+         clearType(CacheEntryType.STREAM)
+         clearTemp()
++        // Sweep any remaining Android cache leftovers (WebView HTTP cache, Coil cache, stale update APKs)
++        storagePaths.cacheDir.listFiles()?.forEach { child ->
++            runCatching { child.deleteRecursively() }
++        }
+         runCatching { telegramClient.clearDownloadedFiles() }
+             .onFailure { SafeLog.w(TAG, "Clearing Telegram's downloads failed", it) }
+         refreshStats()
+@@ -126,6 +160,10 @@ class CacheRepositoryImpl(
+ 
+     private fun uploadThumbsDir(): File = File(storagePaths.cacheDir, "upload-thumbs")
+ 
++    private fun remoteUrlStagingDir(): File = File(storagePaths.cacheDir, "remote_url_staging")
++
++    private fun remoteUrlDownloadsDir(): File = File(storagePaths.cacheDir, "remote_url_downloads")
++
+     private fun tdlibFilesDir(): File = File(File(storagePaths.filesDir, "tdlib"), "files")
+ 
+     private companion object {
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/TransferRepositoryImpl.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/TransferRepositoryImpl.kt
-index 6de2faa..6c4ff2c 100644
+index 6de2faa..42346d2 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/TransferRepositoryImpl.kt
 +++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/data/repository/TransferRepositoryImpl.kt
-@@ -369,6 +369,10 @@ class TransferRepositoryImpl(
+@@ -320,12 +320,31 @@ class TransferRepositoryImpl(
+             transferDao.deleteByIds(listOf(id))
+         } else {
+             transferDao.setState(id, TransferState.CANCELLED, System.currentTimeMillis())
+-            transfer.fileId?.let { fileDao.setBackupStateIfLocalOnly(it, BackupState.NONE) }
++            transfer.fileId?.let { fileId ->
++                fileDao.setBackupStateIfLocalOnly(fileId, BackupState.NONE)
++                if (transfer.type == TransferType.UPLOAD) {
++                    cleanupCancelledLocalOnlyUpload(fileId)
++                }
++            }
+         }
+         syncFileStates()
+         backupSessionTracker.refresh(transfer.backupSessionId)
+     }
+ 
++    private suspend fun cleanupCancelledLocalOnlyUpload(fileId: String) {
++        val entity = fileDao.byId(fileId) ?: return
++        if (entity.remoteFileId == null) {
++            entity.localPath?.let { path ->
++                val normalized = path.replace('\\', '/')
++                if (normalized.contains("/imports/")) {
++                    val f = File(path)
++                    if (f.exists()) runCatching { f.delete() }
++                }
++            }
++            fileDao.deleteByIds(listOf(entity.id))
++        }
++    }
++
+     override suspend fun cancelForFiles(fileIds: List<String>) {
+         if (fileIds.isEmpty()) return
+         fileIds.chunked(SQL_BATCH)
+@@ -369,6 +388,10 @@ class TransferRepositoryImpl(
          if (transferDao.retryFailed(System.currentTimeMillis(), chatId) > 0) kickWorker()
      }
  
@@ -7006,7 +7381,7 @@ index f8d6cfe..05f96d3 100644
                  FloatingActionButtonMenuItem(
                      onClick = {
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/gallery/GalleryScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/gallery/GalleryScreen.kt
-index eb5144b..5517c7e 100644
+index eb5144b..d91f177 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/gallery/GalleryScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/gallery/GalleryScreen.kt
 @@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
@@ -7119,7 +7494,7 @@ index eb5144b..5517c7e 100644
          )
          listOf(
              MenuAction(
-@@ -544,6 +557,11 @@ fun GalleryScreen(
+@@ -544,13 +557,47 @@ fun GalleryScreen(
              }
          }
  
@@ -7128,15 +7503,17 @@ index eb5144b..5517c7e 100644
 +        val photoTransferRepository = koinInject<TransferRepository>()
 +        val photoPicker = LocalMultiFilePicker.current
 +        val photoUploadScope = rememberCoroutineScope()
++        val showAddPhotoFab = !state.selectionMode && !viewModel.hidden && !viewModel.archived && selectedAlbum == null && state.albumTitle == null
          GlassScaffold(
              snackbarHost = {
                  BottomBarSnackbarHost(
-@@ -551,6 +569,34 @@ fun GalleryScreen(
-                     applyInset = !state.selectionMode
+                     hostState = snackbarHostState,
+-                    applyInset = !state.selectionMode
++                    applyInset = !state.selectionMode && !showAddPhotoFab
                  )
              },
 +            floatingActionButton = {
-+                if (!state.selectionMode && !viewModel.hidden && !viewModel.archived && selectedAlbum == null && state.albumTitle == null) {
++                if (showAddPhotoFab) {
 +                    FloatingActionButton(
 +                        onClick = {
 +                            photoPicker.pick(arrayOf("image/*")) { uris ->
@@ -7166,7 +7543,7 @@ index eb5144b..5517c7e 100644
              topBar = {
                      Column {
                      if (selectedAlbum != null) {
-@@ -669,12 +715,59 @@ fun GalleryScreen(
+@@ -669,12 +716,59 @@ fun GalleryScreen(
                                  }
                              }
                          )
@@ -7227,7 +7604,7 @@ index eb5144b..5517c7e 100644
                                  }
                              },
                              navigationIcon = {
-@@ -694,11 +787,11 @@ fun GalleryScreen(
+@@ -694,11 +788,11 @@ fun GalleryScreen(
                              actions = {
                                  onShowFiles?.let {
                                      GlassToolbarItem {
@@ -7241,7 +7618,7 @@ index eb5144b..5517c7e 100644
                                                      contentDescription = filesLabel
                                                  )
                                              }
-@@ -746,7 +839,7 @@ fun GalleryScreen(
+@@ -746,7 +840,7 @@ fun GalleryScreen(
                      }
                          if (!state.isAlbumView) {
                              AnimatedVisibility(
@@ -7305,7 +7682,7 @@ index 06e66b7..a8be346 100644
  
      fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
-index 9d020f7..ed6dffb 100644
+index 9d020f7..59780ee 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeScreen.kt
 @@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
@@ -7358,7 +7735,15 @@ index 9d020f7..ed6dffb 100644
  import androidx.compose.material3.Button
  import androidx.compose.material3.ExperimentalMaterial3Api
  import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-@@ -42,6 +72,7 @@ import androidx.compose.runtime.DisposableEffect
+@@ -35,6 +65,7 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.LargeFlexibleTopAppBar
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.SnackbarHostState
++import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TopAppBarDefaults
+ import androidx.compose.runtime.Composable
+@@ -42,6 +73,7 @@ import androidx.compose.runtime.DisposableEffect
  import androidx.compose.runtime.getValue
  import androidx.compose.runtime.mutableStateOf
  import androidx.compose.runtime.remember
@@ -7366,7 +7751,7 @@ index 9d020f7..ed6dffb 100644
  import androidx.compose.runtime.setValue
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
-@@ -63,9 +94,9 @@ import com.drdisagree.teledrive.presentation.common.add
+@@ -63,9 +95,9 @@ import com.drdisagree.teledrive.presentation.common.add
  import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
  import com.drdisagree.teledrive.presentation.components.ConfirmDialog
  import com.drdisagree.teledrive.presentation.components.ConnectionDot
@@ -7377,7 +7762,7 @@ index 9d020f7..ed6dffb 100644
  import com.drdisagree.teledrive.presentation.components.FolderGlyph
  import com.drdisagree.teledrive.presentation.components.HorizontalScrollbar
  import com.drdisagree.teledrive.presentation.components.IconTooltip
-@@ -103,6 +134,13 @@ import com.drdisagree.teledrive.resources.home_section_recent
+@@ -103,8 +135,28 @@ import com.drdisagree.teledrive.resources.home_section_recent
  import com.drdisagree.teledrive.resources.home_section_storage
  import com.drdisagree.teledrive.resources.home_see_all
  import org.jetbrains.compose.resources.stringResource
@@ -7385,21 +7770,165 @@ index 9d020f7..ed6dffb 100644
 +import com.drdisagree.teledrive.core.files.AppStoragePaths
 +import com.drdisagree.teledrive.core.files.DownloadWriter
 +import com.drdisagree.teledrive.domain.repository.FileRepository
++import com.drdisagree.teledrive.core.common.AppResult
++import com.drdisagree.teledrive.core.files.FileImporter
++import com.drdisagree.teledrive.core.media.ThumbnailStore
 +import com.drdisagree.teledrive.domain.repository.TransferRepository
++import com.drdisagree.teledrive.presentation.common.enqueuePickedMedia
++import com.drdisagree.teledrive.presentation.platform.LocalLocalVideoThumbPicker
++import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
++import com.drdisagree.teledrive.presentation.platform.LocalVideoThumbController
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.TextButton
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
 +import kotlinx.coroutines.launch
 +import org.koin.compose.koinInject
  import org.koin.compose.viewmodel.koinViewModel
  
++private data class PendingHomeVideo(val path: String, val name: String, val fileId: String)
++
  @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@@ -168,6 +206,33 @@ fun HomeScreen(
+ @Composable
+ fun HomeScreen(
+@@ -124,6 +176,7 @@ fun HomeScreen(
+     val sections by viewModel.sections.collectAsStateWithLifecycle()
+     var lastConnectionStatus by remember { mutableStateOf<ConnectionStatus?>(null) }
+     val scanning by viewModel.scanning.collectAsStateWithLifecycle()
++    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+     val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
+     var shownSync by remember { mutableStateOf(pendingSync) }
+     if (pendingSync.visible) shownSync = pendingSync
+@@ -168,74 +221,105 @@ fun HomeScreen(
      }
  
      val snackbarHostState = remember { SnackbarHostState() }
+-    val status = rememberConnectionStatus(
+-        offline = state.offline,
+-        connection = state.connection,
+-        known = !state.loading,
+-        claimFirstConnect = viewModel::claimFirstConnect
+-    )
+-    CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 +    val homeScope = rememberCoroutineScope()
 +    val storagePaths: AppStoragePaths = koinInject()
 +    val downloadWriter: DownloadWriter = koinInject()
 +    val fileRepository: FileRepository = koinInject()
 +    val transferRepository: TransferRepository = koinInject()
++    val fileImporter: FileImporter = koinInject()
++    val thumbnailStore: ThumbnailStore = koinInject()
++    val multiFilePicker = LocalMultiFilePicker.current
++    val thumbPicker = LocalLocalVideoThumbPicker.current
++    var pendingHomeVideo by remember { mutableStateOf<PendingHomeVideo?>(null) }
+ 
+-    GlassScaffold(
+-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+-        snackbarHost = { BottomBarSnackbarHost(snackbarHostState) },
+-        topBar = {
+-            LargeFlexibleTopAppBar(
+-                title = { Text(stringResource(Res.string.app_name)) },
+-                subtitle = {
+-                    AnimatedVisibility(
+-                        visible = status != null,
+-                        enter = fadeIn() + expandVertically(),
+-                        exit = fadeOut() + shrinkVertically()
+-                    ) {
+-                        val shown = status ?: lastConnectionStatus
+-                        if (shown != null) {
+-                            Row(verticalAlignment = Alignment.CenterVertically) {
+-                                ConnectionDot(status = shown.indicator)
+-                                Spacer(Modifier.width(4.dp))
+-                                Text(stringResource(shown.labelRes))
+-                            }
+-                        }
++    pendingHomeVideo?.let { pending ->
++        if (thumbPicker != null) {
++            var controller by remember(pending.fileId) { mutableStateOf<LocalVideoThumbController?>(null) }
++            AlertDialog(
++                onDismissRequest = { /* User picks Upload or Skip & Upload */ },
++                title = { Text("Pick Thumbnail") },
++                text = {
++                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Text(
++                            text = pending.name,
++                            style = MaterialTheme.typography.bodySmall,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant
++                        )
++                        thumbPicker(
++                            pending.path,
++                            Modifier
++                                .fillMaxWidth()
++                                .height(290.dp)
++                        ) { ctrl -> controller = ctrl }
+                     }
+-                    lastConnectionStatus = status ?: lastConnectionStatus
+                 },
+-                actions = {
+-                    if (state.appLockEnabled) {
+-                        GlassToolbarItem {
+-                            IconTooltip(label = stringResource(Res.string.home_lock_app)) {
+-                                IconButton(onClick = viewModel::lockNow) {
+-                                    Icon(
+-                                        Icons.Filled.Lock,
+-                                        contentDescription = stringResource(Res.string.home_lock_app)
+-                                    )
+-                                }
++                dismissButton = {
++                    TextButton(
++                        onClick = {
++                            val id = pending.fileId
++                            pendingHomeVideo = null
++                            homeScope.launch {
++                                transferRepository.enqueueUpload(id)
++                                snackbarHostState.showSnackbar("Uploading video...")
+                             }
+                         }
+-                    }
+-                    state.activeChannel?.let { channel ->
+-                        val driveCount by viewModel.driveCount.collectAsStateWithLifecycle()
+-                        IconTooltip(label = stringResource(Res.string.home_open_drives)) {
+-                            IconButton(
+-                                onClick = onOpenChannels,
+-                                modifier = Modifier.padding(end = 8.dp)
+-                            ) {
+-                                DriveAvatarSwitcher(
+-                                    channel = channel,
+-                                    canCycle = driveCount > 1,
+-                                    onCycle = viewModel::cycleDrive,
+-                                    size = AVATAR_SIZE,
+-                                    contentDescription = stringResource(
+-                                        Res.string.home_open_drives
+-                                    )
+-                                )
++                    ) { Text("Skip & Upload") }
++                },
++                confirmButton = {
++                    Button(
++                        onClick = {
++                            val id = pending.fileId
++                            val captured = runCatching { controller?.captureFrameJpeg?.invoke() }.getOrNull()
++                            pendingHomeVideo = null
++                            homeScope.launch {
++                                if (captured != null) {
++                                    withContext(Dispatchers.IO) {
++                                        thumbnailStore.replaceCustomThumbnail(id, captured)
++                                    }
++                                }
++                                transferRepository.enqueueUpload(id)
++                                snackbarHostState.showSnackbar("Uploading video...")
+                             }
+                         }
+-                    }
+-                },
+-                colors = glassAwareTopAppBarColors(),
+-                scrollBehavior = scrollBehavior
++                    ) { Text("Upload") }
++                }
+             )
+         }
++    }
 +    var showRemoteUrlDialog by remember { mutableStateOf(false) }
 +    if (showRemoteUrlDialog) {
 +        RemoteUrlUploadDialog(
@@ -7422,77 +7951,33 @@ index 9d020f7..ed6dffb 100644
 +            onDismiss = { showRemoteUrlDialog = false }
 +        )
 +    }
-     val status = rememberConnectionStatus(
-         offline = state.offline,
-         connection = state.connection,
-@@ -177,65 +242,7 @@ fun HomeScreen(
-     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
- 
-     GlassScaffold(
--        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
--        snackbarHost = { BottomBarSnackbarHost(snackbarHostState) },
--        topBar = {
--            LargeFlexibleTopAppBar(
--                title = { Text(stringResource(Res.string.app_name)) },
--                subtitle = {
--                    AnimatedVisibility(
--                        visible = status != null,
--                        enter = fadeIn() + expandVertically(),
--                        exit = fadeOut() + shrinkVertically()
--                    ) {
--                        val shown = status ?: lastConnectionStatus
--                        if (shown != null) {
--                            Row(verticalAlignment = Alignment.CenterVertically) {
--                                ConnectionDot(status = shown.indicator)
--                                Spacer(Modifier.width(4.dp))
--                                Text(stringResource(shown.labelRes))
--                            }
--                        }
--                    }
--                    lastConnectionStatus = status ?: lastConnectionStatus
--                },
--                actions = {
--                    if (state.appLockEnabled) {
--                        GlassToolbarItem {
--                            IconTooltip(label = stringResource(Res.string.home_lock_app)) {
--                                IconButton(onClick = viewModel::lockNow) {
--                                    Icon(
--                                        Icons.Filled.Lock,
--                                        contentDescription = stringResource(Res.string.home_lock_app)
--                                    )
--                                }
--                            }
--                        }
--                    }
--                    state.activeChannel?.let { channel ->
--                        val driveCount by viewModel.driveCount.collectAsStateWithLifecycle()
--                        IconTooltip(label = stringResource(Res.string.home_open_drives)) {
--                            IconButton(
--                                onClick = onOpenChannels,
--                                modifier = Modifier.padding(end = 8.dp)
--                            ) {
--                                DriveAvatarSwitcher(
--                                    channel = channel,
--                                    canCycle = driveCount > 1,
--                                    onCycle = viewModel::cycleDrive,
--                                    size = AVATAR_SIZE,
--                                    contentDescription = stringResource(
--                                        Res.string.home_open_drives
--                                    )
--                                )
--                            }
--                        }
--                    }
--                },
--                colors = glassAwareTopAppBarColors(),
--                scrollBehavior = scrollBehavior
--            )
--        }
++    val status = rememberConnectionStatus(
++        offline = state.offline,
++        connection = state.connection,
++        known = !state.loading,
++        claimFirstConnect = viewModel::claimFirstConnect
++    )
++    CollectSnackbarMessages(viewModel.messages, snackbarHostState)
++
++    GlassScaffold(
 +        snackbarHost = { BottomBarSnackbarHost(snackbarHostState) }
      ) { padding ->
          if (state.loading) {
              HomeSkeleton(
-@@ -261,6 +268,33 @@ fun HomeScreen(
+@@ -249,7 +333,11 @@ fun HomeScreen(
+             )
+             return@GlassScaffold
+         }
+-        Box {
++        PullToRefreshBox(
++            isRefreshing = refreshing,
++            onRefresh = viewModel::refresh,
++            modifier = Modifier.fillMaxSize()
++        ) {
+             val homeListState = rememberLazyListState()
+             LazyColumn(
+                 state = homeListState,
+@@ -261,6 +349,33 @@ fun HomeScreen(
                  ),
                  verticalArrangement = Arrangement.spacedBy(16.dp)
              ) {
@@ -7526,7 +8011,7 @@ index 9d020f7..ed6dffb 100644
                  if (state.missingPermissions.isNotEmpty()) {
                      item(key = "permissions") {
                          Column(Modifier.animateItem()) {
-@@ -275,22 +309,9 @@ fun HomeScreen(
+@@ -275,22 +390,9 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7552,7 +8037,7 @@ index 9d020f7..ed6dffb 100644
                      }
                  }
                  if (pendingSync.visible) {
-@@ -300,119 +321,135 @@ fun HomeScreen(
+@@ -300,119 +402,200 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -7570,7 +8055,69 @@ index 9d020f7..ed6dffb 100644
 +                            HomeActionTile(
 +                                icon = Icons.Filled.CloudUpload,
 +                                label = "Upload",
-+                                onClick = onOpenAllFiles,
++                                onClick = {
++                                    multiFilePicker.pick(arrayOf("*/*")) { uris ->
++                                        if (uris.size == 1 && thumbPicker != null) {
++                                            homeScope.launch {
++                                                val expanded = withContext(Dispatchers.IO) {
++                                                    runCatching { fileImporter.expand(uris.first()) }.getOrDefault(emptyList())
++                                                }
++                                                val first = expanded.firstOrNull()
++                                                if (first != null) {
++                                                    val imported = withContext(Dispatchers.IO) {
++                                                        runCatching { fileImporter.import(first.reference) }.getOrNull()
++                                                    }
++                                                    if (imported != null) {
++                                                        when (val res = fileRepository.importLocalFile(imported.path, null, imported.name)) {
++                                                            is AppResult.Success -> {
++                                                                val entry = res.value
++                                                                val isVideo = entry.mimeType.startsWith("video/", ignoreCase = true) ||
++                                                                    imported.name.substringAfterLast('.', "").lowercase() in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "ts", "m4v", "flv", "wmv")
++                                                                if (entry.hasRemoteCopy) {
++                                                                    snackbarHostState.showSnackbar("File already exists")
++                                                                } else if (isVideo) {
++                                                                    pendingHomeVideo = PendingHomeVideo(
++                                                                        path = imported.path,
++                                                                        name = imported.name,
++                                                                        fileId = entry.id
++                                                                    )
++                                                                } else {
++                                                                    transferRepository.enqueueUpload(entry.id)
++                                                                    snackbarHostState.showSnackbar("Uploading 1 file...")
++                                                                }
++                                                            }
++                                                            is AppResult.Failure -> {
++                                                                withContext(Dispatchers.IO) { runCatching { fileImporter.discard(imported) } }
++                                                            }
++                                                        }
++                                                        return@launch
++                                                    }
++                                                }
++                                                val count = enqueuePickedMedia(
++                                                    uris = uris,
++                                                    fileImporter = fileImporter,
++                                                    fileRepository = fileRepository,
++                                                    transferRepository = transferRepository
++                                                )
++                                                if (count > 0) snackbarHostState.showSnackbar("Uploading 1 file...")
++                                            }
++                                        } else if (uris.isNotEmpty()) {
++                                            homeScope.launch {
++                                                val count = enqueuePickedMedia(
++                                                    uris = uris,
++                                                    fileImporter = fileImporter,
++                                                    fileRepository = fileRepository,
++                                                    transferRepository = transferRepository
++                                                )
++                                                if (count > 0) {
++                                                    snackbarHostState.showSnackbar(
++                                                        if (count == 1) "Uploading 1 file..." else "Uploading $count files..."
++                                                    )
++                                                }
++                                            }
++                                        }
++                                    }
++                                },
 +                                modifier = Modifier.weight(1f)
 +                            )
 +                            HomeActionTile(
@@ -7601,6 +8148,9 @@ index 9d020f7..ed6dffb 100644
 +                            onClick = { showRemoteUrlDialog = true }
 +                        )
 +                    }
++                }
++                item(key = "remote-url-tasks") {
++                    RemoteUrlTasksBanner(modifier = Modifier.animateItem())
 +                }
 +                if (state.activeTransferCount > 0) {
 +                    item(key = "transfer-banner") {
@@ -7784,7 +8334,7 @@ index 9d020f7..ed6dffb 100644
                  if (state.totalFiles == 0 && !state.rebuilding && state.favoriteFolders.isEmpty()) {
                      item(key = "empty") {
                          Column(Modifier.animateItem()) {
-@@ -426,23 +463,383 @@ fun HomeScreen(
+@@ -426,23 +609,383 @@ fun HomeScreen(
                          }
                      }
                  }
@@ -8181,12 +8731,415 @@ index 9d020f7..ed6dffb 100644
 +}
 +
  private val AVATAR_SIZE = 32.dp
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeViewModel.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeViewModel.kt
+index 68a701e..11debbe 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeViewModel.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/HomeViewModel.kt
+@@ -29,6 +29,7 @@ import com.drdisagree.teledrive.domain.repository.TransferRepository
+ import com.drdisagree.teledrive.presentation.common.UiText
+ import com.drdisagree.teledrive.presentation.common.toUiText
+ import com.drdisagree.teledrive.resources.Res
++import com.drdisagree.teledrive.resources.files_sync_result
+ import com.drdisagree.teledrive.resources.home_backing_up_new_files
+ import com.drdisagree.teledrive.resources.home_nothing_new_to_back_up
+ import com.drdisagree.teledrive.resources.home_queued_files
+@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.flow.flatMapLatest
+ import kotlinx.coroutines.flow.map
+ import kotlinx.coroutines.flow.stateIn
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+ 
+ @OptIn(ExperimentalCoroutinesApi::class)
+@@ -75,9 +77,11 @@ class HomeViewModel(
+ 
+     private val missingPermissions = MutableStateFlow(permissionChecker.missingCritical())
+     private val _scanning = MutableStateFlow(false)
++    private val _refreshing = MutableStateFlow(false)
+     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
+ 
+     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
++    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+     val messages: SharedFlow<UiText> = _messages.asSharedFlow()
+ 
+     private val activeDrive: Flow<DriveChannel?> = activeChannel.observe()
+@@ -245,6 +249,37 @@ class HomeViewModel(
+ 
+     fun syncNow() = publishScheduler.kick()
+ 
++    fun refresh() {
++        if (_refreshing.value) return
++        _refreshing.value = true
++        viewModelScope.launch {
++            val startedAt = System.currentTimeMillis()
++            try {
++                publishScheduler.kick()
++                runCatching { channelRepository.refresh() }
++                when (val result = syncRepository.fullResync()) {
++                    is AppResult.Success -> {
++                        val stats = result.value
++                        if (stats.inserted > 0 || stats.updated > 0) {
++                            _messages.tryEmit(
++                                UiText.Resource(
++                                    Res.string.files_sync_result,
++                                    stats.inserted,
++                                    stats.updated
++                                )
++                            )
++                        }
++                    }
++                    is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
++                }
++            } finally {
++                val elapsed = System.currentTimeMillis() - startedAt
++                if (elapsed < 400L) delay(400L - elapsed)
++                _refreshing.value = false
++            }
++        }
++    }
++
+     fun retryFailedTransfers() {
+         viewModelScope.launch { transferRepository.retryFailed(activeChannel.observe().first()) }
+     }
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlDownloadManager.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlDownloadManager.kt
+new file mode 100644
+index 0000000..f31f143
+--- /dev/null
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlDownloadManager.kt
+@@ -0,0 +1,327 @@
++package com.drdisagree.teledrive.presentation.home
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Close
++import androidx.compose.material.icons.filled.CloudDownload
++import androidx.compose.material.icons.filled.CloudUpload
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.LinearProgressIndicator
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.drdisagree.teledrive.core.files.AppStoragePaths
++import com.drdisagree.teledrive.core.files.DownloadWriter
++import com.drdisagree.teledrive.core.media.ThumbnailStore
++import com.drdisagree.teledrive.domain.repository.FileRepository
++import com.drdisagree.teledrive.domain.repository.TransferRepository
++import com.drdisagree.teledrive.presentation.common.Formatters
++import java.net.HttpURLConnection
++import java.util.UUID
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicReference
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++
++data class RemoteUrlTask(
++    val id: String,
++    val fileName: String,
++    val statusText: String,
++    val downloadedBytes: Long = 0L,
++    val totalBytes: Long? = null,
++    val isSaveToPhone: Boolean = false,
++    val errorMessage: String? = null
++)
++
++private data class ActiveRemoteHandle(
++    val job: Job,
++    val cancelSignal: AtomicBoolean,
++    val activeConnection: AtomicReference<HttpURLConnection?>
++)
++
++/**
++ * App-level background manager for URL downloads/uploads so closing the URL dialog
++ * never cancels an active upload, and tapping Cancel immediately disconnects the HTTP socket.
++ */
++object RemoteUrlDownloadManager {
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val handles = ConcurrentHashMap<String, ActiveRemoteHandle>()
++    private val _tasks = MutableStateFlow<List<RemoteUrlTask>>(emptyList())
++    val tasks: StateFlow<List<RemoteUrlTask>> = _tasks.asStateFlow()
++
++    fun startUpload(
++        option: RemoteQualityOption,
++        displayFileName: String,
++        storagePaths: AppStoragePaths,
++        fileRepository: FileRepository,
++        transferRepository: TransferRepository,
++        thumbnailStore: ThumbnailStore,
++        customThumbnailBytes: ByteArray?,
++        fallbackThumbnailUrl: String?
++    ): String {
++        val id = UUID.randomUUID().toString()
++        val cancelSignal = AtomicBoolean(false)
++        val activeConn = AtomicReference<HttpURLConnection?>(null)
++        val task = RemoteUrlTask(
++            id = id,
++            fileName = displayFileName,
++            statusText = "Downloading video",
++            downloadedBytes = 0L,
++            totalBytes = option.sizeBytes,
++            isSaveToPhone = false
++        )
++        _tasks.update { it + task }
++
++        val job = scope.launch {
++            try {
++                val thumbBytes = customThumbnailBytes
++                    ?: fallbackThumbnailUrl?.let { tUrl ->
++                        RemoteUrlUploader.downloadThumbnailBytes(tUrl, option.headers)
++                    }
++                val result = RemoteUrlUploader.downloadAndQueue(
++                    option = option,
++                    customFileName = displayFileName,
++                    storagePaths = storagePaths,
++                    fileRepository = fileRepository,
++                    transferRepository = transferRepository,
++                    onProgress = { p ->
++                        if (!cancelSignal.get()) {
++                            updateTask(id) {
++                                it.copy(
++                                    downloadedBytes = p.downloadedBytes,
++                                    totalBytes = p.totalBytes ?: it.totalBytes,
++                                    statusText = p.statusText
++                                )
++                            }
++                        }
++                    },
++                    thumbnailStore = thumbnailStore,
++                    customThumbnailBytes = thumbBytes,
++                    cancelSignal = cancelSignal,
++                    onActiveConnection = { conn -> activeConn.set(conn) }
++                )
++                when (result) {
++                    is RemoteUrlResult.Queued -> removeTask(id)
++                    is RemoteUrlResult.Error -> {
++                        if (cancelSignal.get()) {
++                            removeTask(id)
++                        } else {
++                            updateTask(id) { it.copy(errorMessage = result.message, statusText = "Failed") }
++                        }
++                    }
++                    else -> removeTask(id)
++                }
++            } catch (_: CancellationException) {
++                removeTask(id)
++            } catch (t: Throwable) {
++                if (cancelSignal.get()) {
++                    removeTask(id)
++                } else {
++                    updateTask(id) { it.copy(errorMessage = t.message ?: "Download failed", statusText = "Failed") }
++                }
++            } finally {
++                activeConn.getAndSet(null)?.let { runCatching { it.disconnect() } }
++                handles.remove(id)
++            }
++        }
++        handles[id] = ActiveRemoteHandle(job, cancelSignal, activeConn)
++        return id
++    }
++
++    fun startSaveToPhone(
++        option: RemoteQualityOption,
++        displayFileName: String,
++        storagePaths: AppStoragePaths,
++        downloadWriter: DownloadWriter
++    ): String {
++        val id = UUID.randomUUID().toString()
++        val cancelSignal = AtomicBoolean(false)
++        val activeConn = AtomicReference<HttpURLConnection?>(null)
++        val task = RemoteUrlTask(
++            id = id,
++            fileName = displayFileName,
++            statusText = "Saving to phone",
++            downloadedBytes = 0L,
++            totalBytes = option.sizeBytes,
++            isSaveToPhone = true
++        )
++        _tasks.update { it + task }
++
++        val job = scope.launch {
++            try {
++                val result = RemoteUrlUploader.downloadToPhone(
++                    option = option,
++                    customFileName = displayFileName,
++                    storagePaths = storagePaths,
++                    downloadWriter = downloadWriter,
++                    onProgress = { p ->
++                        if (!cancelSignal.get()) {
++                            updateTask(id) {
++                                it.copy(
++                                    downloadedBytes = p.downloadedBytes,
++                                    totalBytes = p.totalBytes ?: it.totalBytes,
++                                    statusText = p.statusText
++                                )
++                            }
++                        }
++                    },
++                    cancelSignal = cancelSignal,
++                    onActiveConnection = { conn -> activeConn.set(conn) }
++                )
++                when (result) {
++                    is RemoteUrlResult.SavedToPhone -> removeTask(id)
++                    is RemoteUrlResult.Error -> {
++                        if (cancelSignal.get()) {
++                            removeTask(id)
++                        } else {
++                            updateTask(id) { it.copy(errorMessage = result.message, statusText = "Failed") }
++                        }
++                    }
++                    else -> removeTask(id)
++                }
++            } catch (_: CancellationException) {
++                removeTask(id)
++            } catch (t: Throwable) {
++                if (cancelSignal.get()) {
++                    removeTask(id)
++                } else {
++                    updateTask(id) { it.copy(errorMessage = t.message ?: "Save failed", statusText = "Failed") }
++                }
++            } finally {
++                activeConn.getAndSet(null)?.let { runCatching { it.disconnect() } }
++                handles.remove(id)
++            }
++        }
++        handles[id] = ActiveRemoteHandle(job, cancelSignal, activeConn)
++        return id
++    }
++
++    fun cancel(taskId: String) {
++        handles.remove(taskId)?.let { handle ->
++            handle.cancelSignal.set(true)
++            handle.activeConnection.getAndSet(null)?.let { conn ->
++                scope.launch { runCatching { conn.disconnect() } }
++            }
++            handle.job.cancel()
++        }
++        removeTask(taskId)
++    }
++
++    private fun updateTask(id: String, transform: (RemoteUrlTask) -> RemoteUrlTask) {
++        _tasks.update { list -> list.map { if (it.id == id) transform(it) else it } }
++    }
++
++    private fun removeTask(id: String) {
++        _tasks.update { list -> list.filterNot { it.id == id } }
++    }
++}
++
++@Composable
++fun RemoteUrlTasksBanner(modifier: Modifier = Modifier) {
++    val tasks by RemoteUrlDownloadManager.tasks.collectAsStateWithLifecycle()
++    if (tasks.isEmpty()) return
++
++    Column(
++        modifier = modifier.fillMaxWidth(),
++        verticalArrangement = Arrangement.spacedBy(8.dp)
++    ) {
++        tasks.forEach { task ->
++            val fraction = task.totalBytes
++                ?.takeIf { it > 0L }
++                ?.let { (task.downloadedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
++            val percentText = fraction?.let { " • ${(it * 100).toInt()}%" } ?: ""
++
++            Column(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .clip(RoundedCornerShape(16.dp))
++                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f))
++                    .padding(horizontal = 14.dp, vertical = 10.dp),
++                verticalArrangement = Arrangement.spacedBy(6.dp)
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(10.dp)
++                ) {
++                    Icon(
++                        imageVector = if (task.isSaveToPhone) Icons.Filled.CloudDownload else Icons.Filled.CloudUpload,
++                        contentDescription = null,
++                        tint = MaterialTheme.colorScheme.primary
++                    )
++                    Column(modifier = Modifier.weight(1f)) {
++                        Text(
++                            text = task.fileName,
++                            style = MaterialTheme.typography.titleSmall,
++                            fontWeight = FontWeight.SemiBold,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis
++                        )
++                        val detail = task.errorMessage ?: buildString {
++                            append(task.statusText)
++                            append(" • ")
++                            append(Formatters.bytes(task.downloadedBytes))
++                            task.totalBytes?.takeIf { it > 0L }?.let {
++                                append(" / ")
++                                append(Formatters.bytes(it))
++                            }
++                            append(percentText)
++                        }
++                        Text(
++                            text = detail,
++                            style = MaterialTheme.typography.bodySmall,
++                            color = if (task.errorMessage != null) {
++                                MaterialTheme.colorScheme.error
++                            } else {
++                                MaterialTheme.colorScheme.onSurfaceVariant
++                            },
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis
++                        )
++                    }
++                    IconButton(onClick = { RemoteUrlDownloadManager.cancel(task.id) }) {
++                        Icon(
++                            imageVector = Icons.Filled.Close,
++                            contentDescription = "Cancel",
++                            tint = MaterialTheme.colorScheme.onSurfaceVariant
++                        )
++                    }
++                }
++                if (task.errorMessage == null) {
++                    if (fraction != null) {
++                        LinearProgressIndicator(
++                            progress = { fraction },
++                            modifier = Modifier.fillMaxWidth()
++                        )
++                    } else {
++                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
++                    }
++                }
++            }
++        }
++    }
++}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
-index 0000000..f52ea59
+index 0000000..0755314
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
-@@ -0,0 +1,878 @@
+@@ -0,0 +1,886 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import androidx.compose.foundation.background
@@ -8250,6 +9203,7 @@ index 0000000..f52ea59
 +import com.drdisagree.teledrive.domain.repository.TransferRepository
 +import com.drdisagree.teledrive.presentation.common.Formatters
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteFullscreenPlayer
++import com.drdisagree.teledrive.presentation.platform.LocalRemoteStreamFrameExtractor
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoExtractor
 +import com.drdisagree.teledrive.presentation.platform.LocalRemoteVideoSniffer
 +import com.drdisagree.teledrive.presentation.platform.SniffedVideoStream
@@ -8270,6 +9224,7 @@ index 0000000..f52ea59
 +) {
 +    val scope = rememberCoroutineScope()
 +    val fullscreenPlayer = LocalRemoteFullscreenPlayer.current
++    val streamFrameExtractor = LocalRemoteStreamFrameExtractor.current
 +    val videoSniffer = LocalRemoteVideoSniffer.current
 +    val videoExtractor = LocalRemoteVideoExtractor.current
 +    val thumbnailStore = koinInject<ThumbnailStore>()
@@ -8406,6 +9361,17 @@ index 0000000..f52ea59
 +        }
 +        if (thumbUrl != null && autoThumbBytes == null) {
 +            autoThumbBytes = RemoteUrlUploader.downloadThumbnailBytes(thumbUrl, headers, info.originalUrl)
++        }
++        if (autoThumbBytes == null && customThumbBytes == null && streamFrameExtractor != null) {
++            val fastestStream = info.qualities.lastOrNull() ?: info.qualities.firstOrNull()
++            if (fastestStream != null) {
++                val frameBytes = runCatching {
++                    streamFrameExtractor(fastestStream.url, fastestStream.isHls, fastestStream.headers)
++                }.getOrNull()
++                if (frameBytes != null && inspection?.resolvedUrl == info.resolvedUrl) {
++                    autoThumbBytes = frameBytes
++                }
++            }
 +        }
 +        val needsSizes = info.qualities.any { it.sizeBytes == null }
 +        if (needsSizes && !loadingSizes) {
@@ -8575,13 +9541,10 @@ index 0000000..f52ea59
 +                    IconButton(
 +                        onClick = {
 +                            activeJob?.cancel()
++                            activeJob = null
 +                            activeSnifferUrl = null
-+                            if (progress != null) {
-+                                progress = null
-+                                activeJob = null
-+                            } else {
-+                                onDismiss()
-+                            }
++                            progress = null
++                            onDismiss()
 +                        }
 +                    ) {
 +                        Icon(Icons.Filled.Close, contentDescription = "Close")
@@ -8783,7 +9746,7 @@ index 0000000..f52ea59
 +                                    .clickable { openFullscreenPlayer = true },
 +                                contentAlignment = Alignment.Center
 +                            ) {
-+                                val thumbModel: Any? = customThumbBytes ?: autoThumbBytes ?: info.thumbnailUrl ?: detectedThumbUrl
++                                val thumbModel: Any? = customThumbBytes ?: autoThumbBytes
 +                                if (thumbModel != null) {
 +                                    AsyncImage(
 +                                        model = thumbModel,
@@ -8965,11 +9928,39 @@ index 0000000..f52ea59
 +                // Bottom action row
 +                val ready = inspection
 +                val chosen = selectedQuality ?: ready?.qualities?.firstOrNull()
++                val hasClearableContent = url.isNotBlank() || fileName.isNotBlank() ||
++                    inspection != null || activeSnifferUrl != null || error != null || checking
 +                Row(
 +                    modifier = Modifier.fillMaxWidth(),
 +                    horizontalArrangement = Arrangement.End,
 +                    verticalAlignment = Alignment.CenterVertically
 +                ) {
++                    if (hasClearableContent && progress == null) {
++                        TextButton(
++                            onClick = {
++                                activeJob?.cancel()
++                                activeJob = null
++                                url = ""
++                                fileName = ""
++                                checking = false
++                                inspection = null
++                                selectedQuality = null
++                                activeSnifferUrl = null
++                                snifferVisible = false
++                                snifferTimedOut = false
++                                sniffedStreams = emptyList()
++                                finalizingSniff = false
++                                detectedThumbUrl = null
++                                autoThumbBytes = null
++                                customThumbBytes = null
++                                loadingSizes = false
++                                openFullscreenPlayer = false
++                                error = null
++                            }
++                        ) {
++                            Text("Clear all")
++                        }
++                    }
 +                    TextButton(
 +                        onClick = {
 +                            activeJob?.cancel()
@@ -8990,29 +9981,16 @@ index 0000000..f52ea59
 +                            onClick = {
 +                                error = null
 +                                openFullscreenPlayer = false
-+                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Saving to phone")
-+                                activeJob = scope.launch {
-+                                    when (
-+                                        val res = RemoteUrlUploader.downloadToPhone(
-+                                            option = chosen,
-+                                            customFileName = fileName,
-+                                            storagePaths = storagePaths,
-+                                            downloadWriter = downloadWriter,
-+                                            onProgress = { progress = it }
-+                                        )
-+                                    ) {
-+                                        is RemoteUrlResult.SavedToPhone -> {
-+                                            progress = null
-+                                            onSavedToPhone(res.fileName)
-+                                        }
-+                                        is RemoteUrlResult.Error -> {
-+                                            progress = null
-+                                            error = res.message
-+                                        }
-+                                        else -> progress = null
-+                                    }
-+                                    activeJob = null
-+                                }
++                                activeJob?.cancel()
++                                activeSnifferUrl = null
++                                val targetName = fileName.trim().ifBlank { ready.fileName }
++                                RemoteUrlDownloadManager.startSaveToPhone(
++                                    option = chosen,
++                                    displayFileName = targetName,
++                                    storagePaths = storagePaths,
++                                    downloadWriter = downloadWriter
++                                )
++                                onSavedToPhone(targetName)
 +                            },
 +                            modifier = Modifier.padding(start = 6.dp)
 +                        ) {
@@ -9023,37 +10001,20 @@ index 0000000..f52ea59
 +                            onClick = {
 +                                error = null
 +                                openFullscreenPlayer = false
-+                                progress = RemoteUrlProgress(0L, ready.sizeBytes, "Downloading video")
-+                                activeJob = scope.launch {
-+                                    val thumbForUpload = customThumbBytes
-+                                        ?: autoThumbBytes
-+                                        ?: (ready.thumbnailUrl ?: detectedThumbUrl)?.let { tUrl ->
-+                                            RemoteUrlUploader.downloadThumbnailBytes(tUrl, chosen.headers)
-+                                        }
-+                                    when (
-+                                        val res = RemoteUrlUploader.downloadAndQueue(
-+                                            option = chosen,
-+                                            customFileName = fileName,
-+                                            storagePaths = storagePaths,
-+                                            fileRepository = fileRepository,
-+                                            transferRepository = transferRepository,
-+                                            onProgress = { progress = it },
-+                                            thumbnailStore = thumbnailStore,
-+                                            customThumbnailBytes = thumbForUpload
-+                                        )
-+                                    ) {
-+                                        is RemoteUrlResult.Queued -> {
-+                                            progress = null
-+                                            onQueued(res.fileName)
-+                                        }
-+                                        is RemoteUrlResult.Error -> {
-+                                            progress = null
-+                                            error = res.message
-+                                        }
-+                                        else -> progress = null
-+                                    }
-+                                    activeJob = null
-+                                }
++                                activeJob?.cancel()
++                                activeSnifferUrl = null
++                                val targetName = fileName.trim().ifBlank { ready.fileName }
++                                RemoteUrlDownloadManager.startUpload(
++                                    option = chosen,
++                                    displayFileName = targetName,
++                                    storagePaths = storagePaths,
++                                    fileRepository = fileRepository,
++                                    transferRepository = transferRepository,
++                                    thumbnailStore = thumbnailStore,
++                                    customThumbnailBytes = customThumbBytes ?: autoThumbBytes,
++                                    fallbackThumbnailUrl = ready.thumbnailUrl ?: detectedThumbUrl
++                                )
++                                onQueued(targetName)
 +                            },
 +                            modifier = Modifier.padding(start = 8.dp)
 +                        ) {
@@ -9067,10 +10028,10 @@ index 0000000..f52ea59
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..546e40d
+index 0000000..7c09268
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1072 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import com.drdisagree.teledrive.core.common.AppResult
@@ -9088,6 +10049,7 @@ index 0000000..546e40d
 +import java.net.URI
 +import java.net.URL
 +import java.net.URLDecoder
++import java.util.concurrent.atomic.AtomicBoolean
 +import kotlinx.coroutines.CancellationException
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.withContext
@@ -9530,13 +10492,15 @@ index 0000000..546e40d
 +        transferRepository: TransferRepository,
 +        onProgress: (RemoteUrlProgress) -> Unit,
 +        thumbnailStore: ThumbnailStore? = null,
-+        customThumbnailBytes: ByteArray? = null
++        customThumbnailBytes: ByteArray? = null,
++        cancelSignal: AtomicBoolean? = null,
++        onActiveConnection: ((HttpURLConnection?) -> Unit)? = null
 +    ): RemoteUrlResult = withContext(Dispatchers.IO) {
 +        val stagingDir = File(storagePaths.cacheDir, "remote_url_staging").apply { mkdirs() }
 +        val result = if (option.isHls) {
-+            downloadHlsToFile(option.url, customFileName, stagingDir, "Downloading video", onProgress, option.headers)
++            downloadHlsToFile(option.url, customFileName, stagingDir, "Downloading video", onProgress, option.headers, cancelSignal, onActiveConnection)
 +        } else {
-+            downloadDirectToFile(option.url, customFileName, stagingDir, "Downloading video", onProgress, option.headers)
++            downloadDirectToFile(option.url, customFileName, stagingDir, "Downloading video", onProgress, option.headers, cancelSignal, onActiveConnection)
 +        }
 +        when (result) {
 +            is TempDownloadResult.Error -> RemoteUrlResult.Error(result.message)
@@ -9577,13 +10541,15 @@ index 0000000..546e40d
 +        customFileName: String?,
 +        storagePaths: AppStoragePaths,
 +        downloadWriter: DownloadWriter,
-+        onProgress: (RemoteUrlProgress) -> Unit
++        onProgress: (RemoteUrlProgress) -> Unit,
++        cancelSignal: AtomicBoolean? = null,
++        onActiveConnection: ((HttpURLConnection?) -> Unit)? = null
 +    ): RemoteUrlResult = withContext(Dispatchers.IO) {
 +        val stagingDir = File(storagePaths.cacheDir, "remote_url_downloads").apply { mkdirs() }
 +        val result = if (option.isHls) {
-+            downloadHlsToFile(option.url, customFileName, stagingDir, "Saving to phone", onProgress, option.headers)
++            downloadHlsToFile(option.url, customFileName, stagingDir, "Saving to phone", onProgress, option.headers, cancelSignal, onActiveConnection)
 +        } else {
-+            downloadDirectToFile(option.url, customFileName, stagingDir, "Saving to phone", onProgress, option.headers)
++            downloadDirectToFile(option.url, customFileName, stagingDir, "Saving to phone", onProgress, option.headers, cancelSignal, onActiveConnection)
 +        }
 +        when (result) {
 +            is TempDownloadResult.Error -> RemoteUrlResult.Error(result.message)
@@ -9627,9 +10593,13 @@ index 0000000..546e40d
 +        targetDir: File,
 +        actionLabel: String,
 +        onProgress: (RemoteUrlProgress) -> Unit,
-+        requestHeaders: Map<String, String> = emptyMap()
++        requestHeaders: Map<String, String> = emptyMap(),
++        cancelSignal: AtomicBoolean? = null,
++        onActiveConnection: ((HttpURLConnection?) -> Unit)? = null
 +    ): TempDownloadResult {
++        var createdTemp: File? = null
 +        return try {
++            if (cancelSignal?.get() == true || Thread.currentThread().isInterrupted) throw CancellationException("Cancelled")
 +            ensureFreeSpace(targetDir)
 +            val opened = openValidatedConnection(playlistUrl, "GET", null, null, requestHeaders)
 +            val playlistText = opened.connection.useReadText(MAX_PLAYLIST_BYTES)
@@ -9641,25 +10611,32 @@ index 0000000..546e40d
 +
 +            val segments = parseHlsSegments(opened.finalUrl, playlistText)
 +            if (segments.isEmpty()) {
-+                // If user passed a master playlist directly, pick highest variant
 +                val variants = parseHlsMasterPlaylist(opened.finalUrl, playlistText)
 +                val first = variants.firstOrNull { it.url != opened.finalUrl }
 +                    ?: return TempDownloadResult.Error("No downloadable video segments found in stream.")
-+                return downloadHlsToFile(first.url, customFileName, targetDir, actionLabel, onProgress)
++                return downloadHlsToFile(first.url, customFileName, targetDir, actionLabel, onProgress, requestHeaders, cancelSignal, onActiveConnection)
 +            }
 +
 +            val fileName = deriveVideoFileName(customFileName, opened.finalUrl, null, "ts")
 +            val tempFile = File.createTempFile("cv_hls_", ".part", targetDir)
++            createdTemp = tempFile
 +            var totalDownloaded = 0L
 +
 +            FileOutputStream(tempFile).use { out ->
 +                segments.forEachIndexed { idx, segUrl ->
++                    if (cancelSignal?.get() == true || Thread.currentThread().isInterrupted) {
++                        throw CancellationException("Cancelled")
++                    }
 +                    ensureFreeSpace(targetDir)
 +                    val segConn = openValidatedConnection(segUrl, "GET", null, null, requestHeaders).connection
++                    onActiveConnection?.invoke(segConn)
 +                    try {
 +                        BufferedInputStream(segConn.inputStream, BUFFER_SIZE).use { input ->
 +                            val buf = ByteArray(BUFFER_SIZE)
 +                            while (true) {
++                                if (cancelSignal?.get() == true || Thread.currentThread().isInterrupted) {
++                                    throw CancellationException("Cancelled")
++                                }
 +                                val read = input.read(buf)
 +                                if (read == -1) break
 +                                out.write(buf, 0, read)
@@ -9667,21 +10644,25 @@ index 0000000..546e40d
 +                            }
 +                        }
 +                    } finally {
++                        onActiveConnection?.invoke(null)
 +                        runCatching { segConn.disconnect() }
 +                    }
 +                    onProgress(
 +                        RemoteUrlProgress(
 +                            downloadedBytes = totalDownloaded,
 +                            totalBytes = null,
-+                            statusText = "$actionLabel (${idx + 1}/${segments.size} segments)"
++                            statusText = "$actionLabel (${idx + 1}/${segments.size})"
 +                        )
 +                    )
 +                }
 +            }
 +            TempDownloadResult.Success(tempFile, fileName, "video/mp2t")
 +        } catch (e: CancellationException) {
++            createdTemp?.delete()
 +            throw e
 +        } catch (e: Exception) {
++            createdTemp?.delete()
++            if (cancelSignal?.get() == true) throw CancellationException("Cancelled")
 +            TempDownloadResult.Error(e.message ?: "HLS download failed")
 +        }
 +    }
@@ -9692,7 +10673,9 @@ index 0000000..546e40d
 +        targetDir: File,
 +        actionLabel: String,
 +        onProgress: (RemoteUrlProgress) -> Unit,
-+        requestHeaders: Map<String, String> = emptyMap()
++        requestHeaders: Map<String, String> = emptyMap(),
++        cancelSignal: AtomicBoolean? = null,
++        onActiveConnection: ((HttpURLConnection?) -> Unit)? = null
 +    ): TempDownloadResult {
 +        val tempFile = File.createTempFile("cv_url_", ".part", targetDir)
 +        var downloaded = 0L
@@ -9706,13 +10689,18 @@ index 0000000..546e40d
 +            ensureFreeSpace(targetDir)
 +            while (true) {
 +                attempt++
++                if (cancelSignal?.get() == true || Thread.currentThread().isInterrupted) {
++                    throw CancellationException("Cancelled")
++                }
 +                val opened = openValidatedConnection(
 +                    initialUrl = rawUrl,
 +                    method = "GET",
 +                    rangeStart = downloaded.takeIf { it > 0L },
-+                    ifRange = validator
++                    ifRange = validator,
++                    requestHeaders = requestHeaders
 +                )
 +                val conn = opened.connection
++                onActiveConnection?.invoke(conn)
 +                try {
 +                    val code = conn.responseCode
 +                    if (code !in 200..299 && code != 206) {
@@ -9753,6 +10741,9 @@ index 0000000..546e40d
 +                            val buffer = ByteArray(BUFFER_SIZE)
 +                            var lastReport = 0L
 +                            while (true) {
++                                if (cancelSignal?.get() == true || Thread.currentThread().isInterrupted) {
++                                    throw CancellationException("Cancelled")
++                                }
 +                                val read = input.read(buffer)
 +                                if (read == -1) break
 +                                out.write(buffer, 0, read)
@@ -9768,10 +10759,12 @@ index 0000000..546e40d
 +                    }
 +                    break
 +                } catch (e: IOException) {
++                    if (cancelSignal?.get() == true) throw CancellationException("Cancelled")
 +                    if (attempt >= MAX_RESUME_ATTEMPTS || (downloaded > 0L && validator == null)) {
 +                        throw e
 +                    }
 +                } finally {
++                    onActiveConnection?.invoke(null)
 +                    runCatching { conn.disconnect() }
 +                }
 +            }
@@ -10573,10 +11566,10 @@ index 0000000..28f351b
 +val LocalRemoteVideoExtractor = staticCompositionLocalOf<RemoteVideoExtractor?> { null }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
 new file mode 100644
-index 0000000..e6d7358
+index 0000000..d4b7e73
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoPreview.kt
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,35 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import androidx.compose.runtime.Composable
@@ -10604,6 +11597,14 @@ index 0000000..e6d7358
 +val LocalRemoteVideoPreview = staticCompositionLocalOf<RemoteVideoPreviewComposable?> { null }
 +
 +val LocalRemoteFullscreenPlayer = staticCompositionLocalOf<RemoteFullscreenPlayerComposable?> { null }
++
++typealias RemoteStreamFrameExtractor = suspend (
++    streamUrl: String,
++    isHls: Boolean,
++    headers: Map<String, String>
++) -> ByteArray?
++
++val LocalRemoteStreamFrameExtractor = staticCompositionLocalOf<RemoteStreamFrameExtractor?> { null }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/platform/RemoteVideoSniffer.kt
 new file mode 100644
 index 0000000..dfde721
@@ -11614,7 +12615,7 @@ index 96e7166..4412f90 100644
              SettingsSwitchRow(
                  icon = Icons.Filled.Image,
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/StorageSection.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/StorageSection.kt
-index 8eb9f2f..55cdd83 100644
+index 8eb9f2f..7e416bd 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/StorageSection.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/settings/sections/StorageSection.kt
 @@ -5,16 +5,19 @@ import androidx.compose.material.icons.filled.AccountTree
@@ -11649,7 +12650,7 @@ index 8eb9f2f..55cdd83 100644
  import com.drdisagree.teledrive.resources.settings_cache_current_size
  import com.drdisagree.teledrive.resources.settings_cache_limit
  import com.drdisagree.teledrive.resources.settings_clear_cache_action
-@@ -59,7 +65,9 @@ internal fun StorageSection(
+@@ -59,39 +65,11 @@ internal fun StorageSection(
  ) {
      val prefs = state.preferences
      val reclaimable by viewModel.reclaimableBytes.collectAsStateWithLifecycle()
@@ -11657,11 +12658,20 @@ index 8eb9f2f..55cdd83 100644
      var showTrashDialog by remember { mutableStateOf(false) }
 +    var showAutoDownloadDialog by remember { mutableStateOf(false) }
      var confirmFreeUpSpace by remember { mutableStateOf(false) }
-     var confirmClearThumbnails by remember { mutableStateOf(false) }
- 
-@@ -76,23 +84,6 @@ internal fun StorageSection(
-         )
-     }
+-    var confirmClearThumbnails by remember { mutableStateOf(false) }
+-
+-    if (confirmClearThumbnails) {
+-        ConfirmDialog(
+-            title = stringResource(Res.string.settings_clear_thumbnails_title),
+-            message = stringResource(Res.string.settings_gallery_previews_regenerated_browse),
+-            confirmLabel = stringResource(Res.string.common_clear),
+-            onConfirm = {
+-                confirmClearThumbnails = false
+-                viewModel.clearThumbnails()
+-            },
+-            onDismiss = { confirmClearThumbnails = false }
+-        )
+-    }
  
 -    if (confirmFreeUpSpace) {
 -        ConfirmDialog(
@@ -11679,11 +12689,10 @@ index 8eb9f2f..55cdd83 100644
 -            onDismiss = { confirmFreeUpSpace = false }
 -        )
 -    }
--
+ 
      if (showTrashDialog) {
          ChoiceDialog(
-             title = stringResource(Res.string.settings_auto_clear_trash),
-@@ -106,8 +97,22 @@ internal fun StorageSection(
+@@ -106,8 +84,22 @@ internal fun StorageSection(
          )
      }
  
@@ -11706,7 +12715,7 @@ index 8eb9f2f..55cdd83 100644
      SettingsGroup(stringResource(Res.string.settings_group_files)) {
          add(visible = downloadLocationConfigurable) {
              SettingsClickRow(
-@@ -124,6 +129,7 @@ internal fun StorageSection(
+@@ -124,6 +116,7 @@ internal fun StorageSection(
                  }
              )
          }
@@ -11714,7 +12723,7 @@ index 8eb9f2f..55cdd83 100644
          add(visible = downloadLocationConfigurable && prefs.downloadDirectory != null) {
              SettingsClickRow(
                  icon = Icons.Filled.RestartAlt,
-@@ -132,6 +138,7 @@ internal fun StorageSection(
+@@ -132,6 +125,7 @@ internal fun StorageSection(
                  onClick = { viewModel.update { it.copy(downloadDirectory = null) } }
              )
          }
@@ -11722,7 +12731,7 @@ index 8eb9f2f..55cdd83 100644
          add {
              SettingsSwitchRow(
                  icon = Icons.Filled.AccountTree,
-@@ -143,29 +150,29 @@ internal fun StorageSection(
+@@ -143,29 +137,29 @@ internal fun StorageSection(
                  }
              )
          }
@@ -11770,23 +12779,24 @@ index 8eb9f2f..55cdd83 100644
          add {
              SettingsClickRow(
                  icon = Icons.Filled.ClearAll,
-@@ -177,6 +184,7 @@ internal fun StorageSection(
+@@ -177,14 +171,8 @@ internal fun StorageSection(
                  onClick = onClearCache
              )
          }
+-        add {
+-            SettingsClickRow(
+-                icon = Icons.Filled.HideImage,
+-                title = stringResource(Res.string.settings_clear_thumbnails_action),
+-                subtitle = Formatters.bytes(state.cacheStats.thumbnailBytes),
+-                onClick = { confirmClearThumbnails = true }
+-            )
+-        }
 +
-         add {
-             SettingsClickRow(
-                 icon = Icons.Filled.HideImage,
-@@ -185,6 +193,7 @@ internal fun StorageSection(
-                 onClick = { confirmClearThumbnails = true }
-             )
-         }
 +
          add {
              SettingsSliderRow(
                  icon = Icons.Filled.SdStorage,
-@@ -197,6 +206,7 @@ internal fun StorageSection(
+@@ -197,6 +185,7 @@ internal fun StorageSection(
                  valueLabel = { Formatters.bytes(it * 256L * 1024 * 1024) }
              )
          }
@@ -11794,7 +12804,7 @@ index 8eb9f2f..55cdd83 100644
          add {
              SettingsClickRow(
                  icon = Icons.Filled.AutoDelete,
-@@ -208,6 +218,12 @@ internal fun StorageSection(
+@@ -208,6 +197,12 @@ internal fun StorageSection(
      }
  }
  
@@ -11957,9 +12967,27 @@ index f2f9002..47ec7eb 100644
  
      private fun launch(block: suspend () -> Unit) {
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt
-index 2dfad09..968ce36 100644
+index 2dfad09..9759a2a 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/trash/TrashScreen.kt
+@@ -24,7 +24,7 @@ import androidx.compose.material.icons.filled.Deselect
+ import androidx.compose.material.icons.filled.ExpandLess
+ import androidx.compose.material.icons.filled.ExpandMore
+ import androidx.compose.material.icons.filled.Folder
+-import androidx.compose.material.icons.filled.RestoreFromTrash
++import androidx.compose.material.icons.filled.Restore
+ import androidx.compose.material.icons.filled.SelectAll
+ import androidx.compose.material.icons.outlined.Delete
+ import androidx.compose.material3.ExperimentalMaterial3Api
+@@ -212,7 +212,7 @@ fun TrashScreen(
+                                 IconTooltip(label = stringResource(Res.string.common_restore)) {
+                                     IconButton(onClick = viewModel::restoreSelected) {
+                                         Icon(
+-                                            Icons.Filled.RestoreFromTrash,
++                                            Icons.Filled.Restore,
+                                             contentDescription = stringResource(Res.string.common_restore)
+                                         )
+                                     }
 @@ -289,6 +289,32 @@ fun TrashScreen(
                      .then(dragSelect),
                  contentPadding = padding.add(horizontal = 12.dp, top = 12.dp, bottom = 12.dp)
@@ -11995,10 +13023,10 @@ index 2dfad09..968ce36 100644
                      key = { _, row -> row.key }
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
 new file mode 100644
-index 0000000..1e2ec10
+index 0000000..b201b8a
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/videos/VideosScreen.kt
-@@ -0,0 +1,795 @@
+@@ -0,0 +1,797 @@
 +package com.drdisagree.teledrive.presentation.videos
 +
 +import androidx.compose.foundation.ExperimentalFoundationApi
@@ -12078,6 +13106,7 @@ index 0000000..1e2ec10
 +import com.drdisagree.teledrive.domain.repository.TrashRepository
 +import com.drdisagree.teledrive.presentation.common.Formatters
 +import com.drdisagree.teledrive.presentation.common.enqueuePickedMedia
++import com.drdisagree.teledrive.presentation.home.RemoteUrlTasksBanner
 +import com.drdisagree.teledrive.presentation.common.isInitialLoad
 +import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 +import com.drdisagree.teledrive.presentation.components.CircleIconButton
@@ -12313,7 +13342,7 @@ index 0000000..1e2ec10
 +    }
 +
 +    GlassScaffold(
-+        snackbarHost = { BottomBarSnackbarHost(hostState = snackbarHostState, applyInset = true) },
++        snackbarHost = { BottomBarSnackbarHost(hostState = snackbarHostState, applyInset = selectionMode) },
 +        floatingActionButton = {
 +            if (!selectionMode) {
 +                FloatingActionButton(
@@ -12601,6 +13630,7 @@ index 0000000..1e2ec10
 +                bottom = 24.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
 +            )
 +
++            RemoteUrlTasksBanner(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 +            PullToRefreshBox(
 +                isRefreshing = isRefreshing,
 +                onRefresh = {
