@@ -1,18 +1,17 @@
 diff --git a/RELEASE_NOTES.md b/RELEASE_NOTES.md
 new file mode 100644
-index 0000000..4541d71
+index 0000000..574a39b
 --- /dev/null
 +++ b/RELEASE_NOTES.md
-@@ -0,0 +1,9 @@
-+# CloudVault v5.0.5
+@@ -0,0 +1,8 @@
++# CloudVault v5.0.6
 +
 +## Highlights
 +
-+- **Full Sunset Theme & Automatic Upgrade Migration**: Replaced all remaining hardcoded blue gradients and accents on the Home screen (brand icon, Storage hero card, Upload from URL badge, Video tile) and Floating Bottom Navigation Bar with the Sunset Rose-Coral/Burgundy theme, plus a 1-time upgrade migration so existing v5.0.3/v5.0.4 installs switch to Sunset automatically without reinstalling.
-+- **Fixed `Update yt-dlp` Initialization in Release Builds**: Added `res/raw/keep.xml` (preventing `isShrinkResources` from stripping `R.raw.ytdlp`), `keepDebugSymbols += "**/*.zip.so"` for `libpython.zip.so`, and ProGuard keep rules for `org.apache.commons.**` and `@android.webkit.JavascriptInterface` (fixing both `yt-dlp` init and `CloudVaultSniffer` JS extraction).
-+- **Fixed In-App Update Detection (`UpdateChecker`)**: Corrected release tag parsing for `cloudvault-v5.x.y` tags so Settings -> About -> Check for updates accurately detects new releases.
-+- **Permanent Telegram-Synced Custom Thumbnails**: Custom video cover frames are uploaded to your private Telegram channel and restored automatically across reinstalls.
-+- **Smarter Video Sniffer & Home Recent Grid Toggle**: Removed premature 9-second sniffer cutoff, increased probe budget, added ad/popup blocker and prominent `Video Detected — Load Qualities` bar, authentic resolution badges (`360p`/`720p`/`1080p`/`2K`/`4K`), and a 2-column Grid/List toggle in Recent.
++- **Sunset Drive Avatar (Zero Blue Left)**: Converted the top-right Drive avatar icon on Home and the Drives/Channels screen avatar from legacy blue to Sunset Crimson-Coral with white Cloud icon, while keeping the green "Connected to Telegram" status dot untouched.
++- **Update-Proof Custom Video Thumbnails**: Stored custom thumbnails in durable app storage (`filesDir/custom-thumbnails`) instead of volatile `cacheDir`, ensured pre-upload custom thumbnails from Videos & URL Uploader sync to Telegram as `iconFileId`, and protected `FileInfoSheet` Telegram sync with `NonCancellable` so closing the sheet never aborts upload.
++- **Fixed "Tap to play" Original Thumbnail Preview**: Added multi-attempt thumbnail fetching (page Referer, no-Referer, stream headers), HTML fallback extraction (`og:image`, `twitter:image`, `itemprop="thumbnailUrl"`, JSON-LD `thumbnailUrl`), and direct `AsyncImage` URL fallback so the preview box displays the real video poster instead of a black box.
++- **Upgraded Universal WebView Video Sniffer**: Enabled probing of disguised `.txt`/`.json`/`.xml`/`.php` HLS playlists, preserved `Origin` headers for cross-origin iframe CDNs, added 256-byte magic-byte detection (BOM-safe `#EXTM3U`, `<MPD`, MP4 `ftyp`, WebM/MKV EBML), retried playlist probes without `Range` on 416/400/403, allowed `blob:`/`data:` URLs for MSE players, and added `performance.getEntriesByType('resource')` + `HTMLMediaElement.play` hooks.
 diff --git a/android/build.gradle.kts b/android/build.gradle.kts
 index cc0ac61..e0d6ba0 100644
 --- a/android/build.gradle.kts
@@ -154,10 +153,18 @@ index b634380..bd1d837 100644
              transferRepository.recoverOrphanedTransfers()
              fileRepository.sweepImportOrphans()
 diff --git a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-index badbaba..cac8b8f 100644
+index badbaba..d243b80 100644
 --- a/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
 +++ b/android/src/main/java/com/drdisagree/teledrive/core/media/AndroidThumbnailStore.kt
-@@ -105,7 +105,7 @@ class AndroidThumbnailStore(
+@@ -91,6 +91,7 @@ class AndroidThumbnailStore(
+             return null
+         }
+         sealLock(fileId).withLock {
++            readCustomThumbnail(fileId)?.let { return it }
+             thumbnailDao.byFileId(fileId)?.let { cached ->
+                 val file = File(cached.path)
+                 if (file.exists()) {
+@@ -105,7 +106,7 @@ class AndroidThumbnailStore(
                  thumbnailDao.delete(fileId)
              }
          }
@@ -166,18 +173,19 @@ index badbaba..cac8b8f 100644
      }
  
      private suspend fun streamedThumbnail(fileId: String): ByteArray? {
-@@ -143,6 +143,10 @@ class AndroidThumbnailStore(
+@@ -143,6 +144,11 @@ class AndroidThumbnailStore(
  
      private suspend fun generate(fileId: String): ByteArray? {
          val entity = fileDao.byId(fileId) ?: return null
 +        val customIconBytes = entity.iconFileId?.let { fetchIconBytes(entity, it) }
 +        if (customIconBytes != null) {
++            saveCustomThumbnailFile(fileId, customIconBytes)
 +            return save(fileId, customIconBytes)
 +        }
          val bitmap = entity.localPath?.let { path ->
              val file = File(path)
              when {
-@@ -155,12 +159,7 @@ class AndroidThumbnailStore(
+@@ -155,12 +161,7 @@ class AndroidThumbnailStore(
          val jpegBytes = if (bitmap != null) {
              toJpeg(bitmap)
          } else {
@@ -191,7 +199,7 @@ index badbaba..cac8b8f 100644
          } ?: return null
          return save(fileId, jpegBytes)
      }
-@@ -192,16 +191,130 @@ class AndroidThumbnailStore(
+@@ -192,16 +193,130 @@ class AndroidThumbnailStore(
      private suspend fun hasThumbnail(fileId: String): Boolean =
          thumbnailDao.byFileId(fileId)?.let { File(it.path).exists() } == true
  
@@ -324,15 +332,40 @@ index badbaba..cac8b8f 100644
      private fun scaledToFit(frame: Bitmap, maxEdge: Int = MAX_DIMENSION): Bitmap {
          val longest = maxOf(frame.width, frame.height)
          if (longest <= maxEdge) return frame
-@@ -216,6 +329,17 @@ class AndroidThumbnailStore(
+@@ -216,6 +331,42 @@ class AndroidThumbnailStore(
          return scaled
      }
  
++    override fun hasCustomThumbnail(fileId: String): Boolean =
++        customThumbFile(fileId).exists()
++
++    private fun customThumbFile(fileId: String): File =
++        File(File(context.filesDir, "custom-thumbnails").apply { mkdirs() }, "$fileId.thumb")
++
++    private suspend fun saveCustomThumbnailFile(fileId: String, jpegBytes: ByteArray) {
++        val encrypt = settingsRepository.preferences.first().encryptThumbnails
++        val stored = if (encrypt) {
++            streamCrypto.encryptBytes(thumbnailKey(), jpegBytes)
++        } else jpegBytes
++        runCatching { customThumbFile(fileId).writeBytes(stored) }
++    }
++
++    private fun readCustomThumbnail(fileId: String): ByteArray? {
++        val file = customThumbFile(fileId)
++        if (!file.exists()) return null
++        val raw = runCatching { file.readBytes() }.getOrNull() ?: return null
++        if (raw.size >= 2 && raw[0] == 0xFF.toByte() && raw[1] == 0xD8.toByte()) {
++            return raw
++        }
++        return runCatching { streamCrypto.decryptBytes(thumbnailKey(), raw) }.getOrNull()
++    }
++
 +    override suspend fun replaceCustomThumbnail(fileId: String, imageBytes: ByteArray): Boolean =
 +        withContext(Dispatchers.IO) {
 +            val bitmap = decodeBytesThumbnail(imageBytes) ?: return@withContext false
 +            val jpeg = toJpeg(bitmap)
 +            sealLock(fileId).withLock {
++                saveCustomThumbnailFile(fileId, jpeg)
 +                save(fileId, jpeg)
 +            }
 +            ThumbnailVersionBus.bump(fileId)
@@ -1996,10 +2029,10 @@ index 0000000..a0dff0a
 +}
 diff --git a/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
 new file mode 100644
-index 0000000..2d3f3b1
+index 0000000..6d8c0dc
 --- /dev/null
 +++ b/android/src/main/java/com/drdisagree/teledrive/presentation/platform/AndroidRemoteVideoSniffer.kt
-@@ -0,0 +1,510 @@
+@@ -0,0 +1,574 @@
 +package com.drdisagree.teledrive.presentation.platform
 +
 +import android.annotation.SuppressLint
@@ -2030,7 +2063,7 @@ index 0000000..2d3f3b1
 +import kotlinx.coroutines.cancel
 +import kotlinx.coroutines.launch
 +
-+private val STREAM_EXT_REGEX = Regex("""\.(?:m3u8|mp4|mkv|webm|mov|mpd)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
++private val STREAM_EXT_REGEX = Regex("""\.(?:m3u8|m3u|mp4|mkv|webm|mov|mpd)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
 +private val STATIC_NON_VIDEO_EXT_REGEX = Regex(
 +    """\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|json|xml|vtt|srt|ts|m4s|html|htm|php)(?:[?#]|$)""",
 +    RegexOption.IGNORE_CASE
@@ -2048,7 +2081,7 @@ index 0000000..2d3f3b1
 +    RegexOption.IGNORE_CASE
 +)
 +
-+private const val MAX_BG_PROBES_PER_PAGE = 80
++private const val MAX_BG_PROBES_PER_PAGE = 180
 +private const val MAX_IFRAME_YTDLP_PER_PAGE = 4
 +
 +private const val SNIFFER_JS_HOOK = """
@@ -2070,10 +2103,26 @@ index 0000000..2d3f3b1
 +  }
 +  function getPageThumb() {
 +    try {
-+      var og = document.querySelector('meta[property="og:image"]') || document.querySelector('meta[name="twitter:image"]');
-+      if (og && og.content && og.content.trim()) return og.content.trim();
++      var sels = [
++        'meta[property="og:image:secure_url"]',
++        'meta[property="og:image"]',
++        'meta[name="twitter:image"]',
++        'meta[name="twitter:image:src"]',
++        'meta[itemprop="thumbnailUrl"]'
++      ];
++      for (var i = 0; i < sels.length; i++) {
++        var m = document.querySelector(sels[i]);
++        if (m && m.content && m.content.trim()) return m.content.trim();
++      }
++      var lnk = document.querySelector('link[rel="image_src"]');
++      if (lnk && lnk.href) return lnk.href;
 +      var v = document.querySelector('video[poster]');
 +      if (v && v.poster) return v.poster;
++      var lds = document.querySelectorAll('script[type="application/ld+json"]');
++      for (var j = 0; j < lds.length; j++) {
++        var jm = (lds[j].textContent || '').match(/"thumbnailUrl"\s*:\s*"(https?:[^"]+)"/i);
++        if (jm && jm[1]) return jm[1].replace(/\\\//g, '/');
++      }
 +      return '';
 +    } catch(e) { return ''; }
 +  }
@@ -2124,7 +2173,32 @@ index 0000000..2d3f3b1
 +      }
 +    } catch(e) {}
 +  }
++  function scanPerf() {
++    try {
++      if (window.performance && performance.getEntriesByType) {
++        var entries = performance.getEntriesByType('resource') || [];
++        for (var p = 0; p < entries.length; p++) {
++          if (entries[p] && entries[p].name) report(entries[p].name, '');
++        }
++      }
++    } catch(e) {}
++  }
++  var origScanDom = scanDom;
++  scanDom = function() { origScanDom(); scanPerf(); };
 +  window.__cvScanDom = scanDom;
++  try {
++    var origPlay = HTMLMediaElement.prototype.play;
++    if (origPlay) {
++      HTMLMediaElement.prototype.play = function() {
++        try {
++          if (this.currentSrc) report(this.currentSrc, '');
++          if (this.src) report(this.src, '');
++          setTimeout(scanDom, 300);
++        } catch(e) {}
++        return origPlay.apply(this, arguments);
++      };
++    }
++  } catch(e) {}
 +  var origFetch = window.fetch;
 +  if (origFetch) {
 +    window.fetch = function(input, init) {
@@ -2199,14 +2273,14 @@ index 0000000..2d3f3b1
 +
 +private fun isCandidateForHeaderProbe(url: String): Boolean {
 +    val lower = url.lowercase()
-+    if (isNoiseOrAdUrl(lower)) return false
++    if (AD_OR_TRACKER_REGEX.containsMatchIn(lower)) return false
 +    if (STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(lower)) return false
 +    val pathPart = lower.substringBefore('?').substringBefore('#')
 +    if (pathPart.endsWith(".ts") || pathPart.endsWith(".m4s") || pathPart.endsWith(".html") ||
-+        pathPart.endsWith(".htm") || pathPart.endsWith(".json") || pathPart.endsWith(".xml") ||
-+        pathPart.endsWith(".txt") || pathPart.endsWith(".map")) return false
++        pathPart.endsWith(".htm") || pathPart.endsWith(".map")) return false
 +    if (lower.contains("favicon") || lower.contains("analytics") || lower.contains("beacon") ||
-+        lower.contains("/collect") || lower.contains("manifest.json")) return false
++        lower.contains("/collect") || lower.contains("manifest.json") ||
++        lower.contains("sprite") || lower.contains("/thumbs/")) return false
 +    return true
 +}
 +
@@ -2266,6 +2340,12 @@ index 0000000..2d3f3b1
 +                    if (chromeUa.isNotBlank()) headers["User-Agent"] = chromeUa
 +                    val ref = extraHeaders["Referer"] ?: extraHeaders["referer"] ?: referer ?: pageUrl
 +                    if (ref.isNotBlank()) headers["Referer"] = ref
++                    val origin = extraHeaders["Origin"] ?: extraHeaders["origin"]
++                        ?: runCatching {
++                            val u = URL(ref)
++                            "${u.protocol}://${u.host}" + if (u.port > 0) ":${u.port}" else ""
++                        }.getOrNull()
++                    if (!origin.isNullOrBlank()) headers["Origin"] = origin
 +                    val cookie = runCatching { cm.getCookie(clean) ?: cm.getCookie(ref) }.getOrNull()
 +                    if (!cookie.isNullOrBlank()) headers["Cookie"] = cookie
 +                    return headers
@@ -2285,7 +2365,7 @@ index 0000000..2d3f3b1
 +                    val host = runCatching { android.net.Uri.parse(clean).host }.getOrNull()
 +                    if (isBlockedSnifferHost(host)) return
 +                    if (!bypassUrlRegex && !looksLikeSniffableVideo(clean)) return
-+                    if (bypassUrlRegex && isNoiseOrAdUrl(clean)) return
++                    if (bypassUrlRegex && AD_OR_TRACKER_REGEX.containsMatchIn(clean.lowercase())) return
 +                    if (!seen.add(clean)) return
 +
 +                    val headers = buildHeaders(clean, referer, extraHeaders)
@@ -2320,15 +2400,22 @@ index 0000000..2d3f3b1
 +                            if (!isPublicHostResolved(parsed.host)) return@execute
 +                            var conn: HttpURLConnection? = null
 +                            try {
-+                                conn = (parsed.openConnection() as HttpURLConnection).apply {
-+                                    requestMethod = "GET"
-+                                    instanceFollowRedirects = true
-+                                    connectTimeout = 4_000
-+                                    readTimeout = 4_000
-+                                    setRequestProperty("Range", "bytes=0-63")
-+                                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
++                                fun openProbe(useRange: Boolean): HttpURLConnection =
++                                    (parsed.openConnection() as HttpURLConnection).apply {
++                                        requestMethod = "GET"
++                                        instanceFollowRedirects = true
++                                        connectTimeout = 4_500
++                                        readTimeout = 4_500
++                                        if (useRange) setRequestProperty("Range", "bytes=0-255")
++                                        headers.forEach { (k, v) -> setRequestProperty(k, v) }
++                                    }
++                                conn = openProbe(useRange = true)
++                                var code = conn.responseCode
++                                if (code == 416 || code == 400 || code == 403) {
++                                    runCatching { conn.disconnect() }
++                                    conn = openProbe(useRange = false)
++                                    code = conn.responseCode
 +                                }
-+                                val code = conn.responseCode
 +                                if (code !in 200..299) return@execute
 +                                val ctype = conn.getHeaderField("Content-Type")?.lowercase() ?: ""
 +                                val contentRange = conn.getHeaderField("Content-Range") ?: ""
@@ -2336,14 +2423,21 @@ index 0000000..2d3f3b1
 +                                val contentLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: 0L
 +                                val totalSize = maxOf(totalFromRange, contentLen)
 +
-+                                val buf = ByteArray(64)
++                                val buf = ByteArray(256)
 +                                val n = runCatching { conn.inputStream.use { it.read(buf) } }.getOrDefault(0)
-+                                val headText = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart() else ""
++                                val headText = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trimStart { it == '\uFEFF' || it.isWhitespace() } else ""
++                                val isMp4Magic = n >= 8 && buf[4] == 'f'.code.toByte() && buf[5] == 't'.code.toByte() && buf[6] == 'y'.code.toByte() && buf[7] == 'p'.code.toByte()
++                                val isEbmlMagic = n >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() && buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
 +
 +                                val isHlsHit = ctype.contains("mpegurl") ||
 +                                    ctype.contains("dash+xml") ||
-+                                    headText.startsWith("#EXTM3U")
++                                    headText.startsWith("#EXTM3U") ||
++                                    headText.contains("#EXT-X-STREAM-INF") ||
++                                    headText.contains("#EXT-X-TARGETDURATION") ||
++                                    headText.startsWith("<MPD")
 +                                val isVideoHit = ctype.startsWith("video/") ||
++                                    isMp4Magic ||
++                                    isEbmlMagic ||
 +                                    (ctype.contains("octet-stream") && totalSize >= 1_000_000L)
 +
 +                                if (isHlsHit || isVideoHit) {
@@ -2474,6 +2568,7 @@ index 0000000..2d3f3b1
 +                    ): WebResourceResponse? {
 +                        val reqUrl = request?.url ?: return null
 +                        val scheme = reqUrl.scheme?.lowercase()
++                        if (scheme == "blob" || scheme == "data" || scheme == "about") return null
 +                        if (scheme != "http" && scheme != "https") {
 +                            return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
 +                        }
@@ -2487,7 +2582,9 @@ index 0000000..2d3f3b1
 +
 +                        if (looksLikeSniffableVideo(full) || accept.contains("video/")) {
 +                            emitStream(full, reqHeaders["Referer"] ?: pageUrl, null, latestPageTitle.get(), reqHeaders)
-+                        } else if (hasRangeHeader && !STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(full)) {
++                        } else if (hasRangeHeader && !STRICT_IMAGE_OR_FONT_REGEX.containsMatchIn(full) &&
++                            !full.substringBefore('?').endsWith(".ts", ignoreCase = true) &&
++                            !full.substringBefore('?').endsWith(".m4s", ignoreCase = true)) {
 +                            // Any non-static media request carrying Range: bytes= is a live playing video stream!
 +                            emitStream(
 +                                rawUrl = full,
@@ -3856,17 +3953,17 @@ index 15c13a9..23d0a93 100644
          }
      }
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index f1acc86..cd7a803 100644
+index f1acc86..c7cb36a 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,8 +1,8 @@
  [versions]
  #noinspection UnusedVersionCatalogEntry
 -appVersion = "1.8.1"
-+appVersion = "5.0.5"
++appVersion = "5.0.6"
  #noinspection UnusedVersionCatalogEntry
 -appVersionCode = "15"
-+appVersionCode = "28"
++appVersionCode = "29"
  agp = "9.4.1"
  kotlin = "2.4.21"
  ksp = "2.3.11"
@@ -4459,7 +4556,7 @@ index 6c8e4c6..2c8a843 100644
      }
  }
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
-index f642318..cf2ae6f 100644
+index f642318..1558507 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
 +++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/media/ThumbnailStore.kt
 @@ -2,6 +2,11 @@ package com.drdisagree.teledrive.core.media
@@ -4474,12 +4571,14 @@ index f642318..cf2ae6f 100644
  interface ThumbnailStore {
  
      suspend fun thumbnailBytes(fileId: String): ByteArray?
-@@ -13,4 +18,22 @@ interface ThumbnailStore {
+@@ -13,4 +18,24 @@ interface ThumbnailStore {
      suspend fun storeFromDecrypted(fileId: String, plain: File)
  
      suspend fun storeFromStream(fileId: String, parts: List<MediaPart>, encrypted: Boolean)
 +
 +    suspend fun replaceCustomThumbnail(fileId: String, imageBytes: ByteArray): Boolean = false
++
++    fun hasCustomThumbnail(fileId: String): Boolean = false
 +
 +    suspend fun videoDurationMs(fileId: String): Long? = null
 +
@@ -4532,9 +4631,18 @@ index 864c76f..daaf8bb 100644
              (System.nanoTime() / 1_000_000 - it) / 60_000
          }
 diff --git a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt
-index b38d63d..1fbd324 100644
+index b38d63d..2e629fe 100644
 --- a/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt
 +++ b/shared/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/core/transfer/PreviewUploader.kt
+@@ -58,7 +58,7 @@ class PreviewUploader(
+         replacedIcon: String?
+     ) {
+         val entity = fileDao.byId(fileId) ?: return
+-        val wanted = encrypt || MimeTypes.isApk(entity.mimeType, entity.name)
++        val wanted = encrypt || MimeTypes.isApk(entity.mimeType, entity.name) || thumbnailStore.hasCustomThumbnail(fileId)
+         var icon = thumbnailPath?.takeIf { wanted }?.let { upload(chatId, encrypt, it) }
+         if (icon != null || entity.iconFileId != null) fileDao.setIconFileId(fileId, icon)
+         if (icon != null) {
 @@ -72,6 +72,36 @@ class PreviewUploader(
          replacedIcon?.takeIf { it != icon }?.let { release(chatId, it) }
      }
@@ -5138,6 +5246,19 @@ index 9aa147c..210877a 100644
 -    val isSpecialAccess: Boolean get() = this == ALL_FILES || this == UNRESTRICTED_BATTERY
 +    val isSpecialAccess: Boolean get() = this == ALL_FILES
  }
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/channels/DrivePicturePresets.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/channels/DrivePicturePresets.kt
+index cdfe8b7..2861515 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/channels/DrivePicturePresets.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/channels/DrivePicturePresets.kt
+@@ -34,7 +34,7 @@ internal object DrivePicturePresets {
+     )
+ 
+     val colors: List<Color> = listOf(
+-        Color(0xFF1E88E5),
++        Color(0xFFD8315B),
+         Color(0xFF8E24AA),
+         Color(0xFFD81B60),
+         Color(0xFFE53935),
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt
 index 55ae08f..c60405d 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/collection/CollectionScreen.kt
@@ -5584,6 +5705,61 @@ index 0000000..839b7e9
 +    }
 +    queued
 +}
+diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/ChannelAvatar.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/ChannelAvatar.kt
+index 6d6cb67..202d58a 100644
+--- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/ChannelAvatar.kt
++++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/ChannelAvatar.kt
+@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Cloud
++import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+@@ -42,6 +45,29 @@ fun ChannelAvatar(
+             .clip(CircleShape)
+             .semantics { contentDescription?.let { this.contentDescription = it } }
+     ) {
++        val primary = MaterialTheme.colorScheme.primary
++        val isSunset = primary.red > primary.blue && primary.red > 0.5f
++        if (isSunset) {
++            Box(
++                contentAlignment = Alignment.Center,
++                modifier = Modifier
++                    .fillMaxSize()
++                    .background(
++                        Brush.linearGradient(
++                            listOf(Color(0xFFD8315B), Color(0xFFFF5E5B))
++                        )
++                    )
++            ) {
++                Icon(
++                    imageVector = Icons.Filled.Cloud,
++                    contentDescription = contentDescription,
++                    tint = Color.White,
++                    modifier = Modifier.size(size * 0.54f)
++                )
++            }
++            return@Box
++        }
++
+         if (channel.photoPath != null) {
+             AsyncImage(
+                 model = channel.photoPath,
+@@ -89,8 +115,8 @@ private val TELEGRAM_GRADIENTS = listOf(
+     listOf(Color(0xFFFEBB5B), Color(0xFFF68136)),
+     listOf(Color(0xFFB694F9), Color(0xFF6C61DF)),
+     listOf(Color(0xFF9AD164), Color(0xFF46BA43)),
+-    listOf(Color(0xFF5BCBE3), Color(0xFF359AD4)),
+-    listOf(Color(0xFF5CAFFA), Color(0xFF408ACF)),
++    listOf(Color(0xFFD8315B), Color(0xFFFF5E5B)),
++    listOf(Color(0xFFE04868), Color(0xFFFF7A45)),
+     listOf(Color(0xFFFF8AAC), Color(0xFFD95574))
+ )
+ 
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/CircleIconButton.kt
 new file mode 100644
 index 0000000..44dc918
@@ -5692,7 +5868,7 @@ index 0000000..44dc918
 +    }
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
-index a8d802a..c1fc66a 100644
+index a8d802a..1830a22 100644
 --- a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/components/FileInfoSheet.kt
 @@ -1,18 +1,42 @@
@@ -5738,7 +5914,7 @@ index a8d802a..c1fc66a 100644
  import androidx.compose.ui.semantics.Role
  import org.jetbrains.compose.resources.stringResource
  import androidx.compose.ui.text.font.FontFamily
-@@ -40,10 +64,22 @@ import com.drdisagree.teledrive.resources.info_sha256
+@@ -40,10 +64,23 @@ import com.drdisagree.teledrive.resources.info_sha256
  import com.drdisagree.teledrive.resources.info_size
  import com.drdisagree.teledrive.resources.info_type
  import com.drdisagree.teledrive.resources.info_yes
@@ -5756,12 +5932,13 @@ index a8d802a..c1fc66a 100644
  import java.util.Locale
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.launch
++import kotlinx.coroutines.NonCancellable
 +import kotlinx.coroutines.withContext
 +import org.koin.compose.koinInject
  
  @OptIn(ExperimentalMaterial3Api::class)
  @Composable
-@@ -137,6 +173,130 @@ fun FileInfoSheet(
+@@ -137,6 +174,130 @@ fun FileInfoSheet(
                      )
                  }
  
@@ -5818,7 +5995,7 @@ index a8d802a..c1fc66a 100644
 +                                                            thumbnailMemoryCache.remove(file.id)
 +                                                            val synced = runCatching {
 +                                                                val uploadBytes = thumbnailStore.thumbnailBytes(file.id) ?: bytes
-+                                                                previewUploader.attachCustomThumbnail(file.id, uploadBytes)
++                                                                withContext(NonCancellable + Dispatchers.IO) { previewUploader.attachCustomThumbnail(file.id, uploadBytes) }
 +                                                            }.getOrDefault(false)
 +                                                            thumbStatus = if (synced) {
 +                                                                "Thumbnail updated & synced to Telegram."
@@ -5872,7 +6049,7 @@ index a8d802a..c1fc66a 100644
 +                                        thumbnailMemoryCache.remove(file.id)
 +                                        val synced = runCatching {
 +                                            val uploadBytes = thumbnailStore.thumbnailBytes(file.id) ?: bytes
-+                                            previewUploader.attachCustomThumbnail(file.id, uploadBytes)
++                                            withContext(NonCancellable + Dispatchers.IO) { previewUploader.attachCustomThumbnail(file.id, uploadBytes) }
 +                                        }.getOrDefault(false)
 +                                        thumbStatus = if (synced) {
 +                                            "Thumbnail updated & synced to Telegram."
@@ -5892,7 +6069,7 @@ index a8d802a..c1fc66a 100644
                  Spacer(Modifier.height(24.dp))
              }
          }
-@@ -186,3 +346,202 @@ private fun InfoRow(
+@@ -186,3 +347,202 @@ private fun InfoRow(
          )
      }
  }
@@ -8006,10 +8183,10 @@ index 9d020f7..ed6dffb 100644
  private val AVATAR_SIZE = 32.dp
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
 new file mode 100644
-index 0000000..b565a03
+index 0000000..f52ea59
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploadDialog.kt
-@@ -0,0 +1,874 @@
+@@ -0,0 +1,878 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import androidx.compose.foundation.background
@@ -8222,9 +8399,13 @@ index 0000000..b565a03
 +    LaunchedEffect(inspection?.resolvedUrl, inspection?.thumbnailUrl, detectedThumbUrl) {
 +        val info = inspection ?: return@LaunchedEffect
 +        val headers = info.qualities.firstOrNull()?.headers.orEmpty()
-+        val thumbUrl = info.thumbnailUrl ?: detectedThumbUrl
++        var thumbUrl = info.thumbnailUrl ?: detectedThumbUrl
++        if (thumbUrl == null && info.originalUrl.startsWith("http", ignoreCase = true)) {
++            thumbUrl = RemoteUrlUploader.fetchPageThumbnailUrl(info.originalUrl, headers)
++            if (thumbUrl != null) detectedThumbUrl = thumbUrl
++        }
 +        if (thumbUrl != null && autoThumbBytes == null) {
-+            autoThumbBytes = RemoteUrlUploader.downloadThumbnailBytes(thumbUrl, headers)
++            autoThumbBytes = RemoteUrlUploader.downloadThumbnailBytes(thumbUrl, headers, info.originalUrl)
 +        }
 +        val needsSizes = info.qualities.any { it.sizeBytes == null }
 +        if (needsSizes && !loadingSizes) {
@@ -8602,10 +8783,10 @@ index 0000000..b565a03
 +                                    .clickable { openFullscreenPlayer = true },
 +                                contentAlignment = Alignment.Center
 +                            ) {
-+                                val thumbBytes: ByteArray? = customThumbBytes ?: autoThumbBytes
-+                                if (thumbBytes != null) {
++                                val thumbModel: Any? = customThumbBytes ?: autoThumbBytes ?: info.thumbnailUrl ?: detectedThumbUrl
++                                if (thumbModel != null) {
 +                                    AsyncImage(
-+                                        model = thumbBytes,
++                                        model = thumbModel,
 +                                        contentDescription = displayTitle,
 +                                        contentScale = ContentScale.Crop,
 +                                        modifier = Modifier.fillMaxSize()
@@ -8886,10 +9067,10 @@ index 0000000..b565a03
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..569fe94
+index 0000000..23aa11e
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
-@@ -0,0 +1,976 @@
+@@ -0,0 +1,1040 @@
 +package com.drdisagree.teledrive.presentation.home
 +
 +import com.drdisagree.teledrive.core.common.AppResult
@@ -9231,26 +9412,87 @@ index 0000000..569fe94
 +    /** Downloads a remote thumbnail image (max 3 MB, SSRF-checked) for automatic upload thumbnails. */
 +    suspend fun downloadThumbnailBytes(
 +        thumbnailUrl: String,
-+        headers: Map<String, String> = emptyMap()
++        headers: Map<String, String> = emptyMap(),
++        pageUrl: String? = null
 +    ): ByteArray? = withContext(Dispatchers.IO) {
++        val cleanUrl = thumbnailUrl.trim()
++        if (cleanUrl.isBlank()) return@withContext null
++        val cookie = headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value
++        val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: USER_AGENT
++        val attempts = buildList {
++            if (!pageUrl.isNullOrBlank()) {
++                add(buildMap {
++                    put("User-Agent", ua)
++                    put("Referer", pageUrl)
++                    put("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
++                    if (!cookie.isNullOrBlank()) put("Cookie", cookie)
++                })
++            }
++            add(buildMap {
++                put("User-Agent", ua)
++                put("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
++            })
++            if (headers.isNotEmpty()) {
++                add(headers)
++            }
++        }
++        for (attemptHeaders in attempts) {
++            val bytes = runCatching {
++                val validated = openValidatedConnection(cleanUrl, "GET", null, null, attemptHeaders)
++                val conn = validated.connection
++                try {
++                    if (conn.responseCode !in 200..299) return@runCatching null
++                    val ct = conn.contentType.orEmpty().lowercase()
++                    if (ct.contains("text/html")) return@runCatching null
++                    val maxBytes = 3 * 1024 * 1024
++                    val out = java.io.ByteArrayOutputStream()
++                    val buf = ByteArray(8192)
++                    var total = 0
++                    conn.inputStream.use { input ->
++                        while (total < maxBytes) {
++                            val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
++                            if (read == -1) break
++                            out.write(buf, 0, read)
++                            total += read
++                        }
++                    }
++                    out.toByteArray().takeIf { it.size >= 256 }
++                } finally {
++                    runCatching { conn.disconnect() }
++                }
++            }.getOrNull()
++            if (bytes != null) return@withContext bytes
++        }
++        null
++    }
++
++    /** Fetches the source page HTML (bounded) and extracts og:image / twitter:image / JSON-LD thumbnailUrl / video poster. */
++    suspend fun fetchPageThumbnailUrl(
++        pageUrl: String,
++        headers: Map<String, String> = emptyMap()
++    ): String? = withContext(Dispatchers.IO) {
 +        runCatching {
-+            val validated = openValidatedConnection(thumbnailUrl.trim(), "GET", null, null, headers)
++            val reqHeaders = buildMap {
++                put("User-Agent", USER_AGENT)
++                put("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
++                headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.let { put("Cookie", it.value) }
++            }
++            val validated = openValidatedConnection(pageUrl.trim(), "GET", null, null, reqHeaders)
 +            val conn = validated.connection
 +            try {
-+                if (conn.responseCode !in 200..299) return@withContext null
-+                val maxBytes = 3 * 1024 * 1024
-+                val out = java.io.ByteArrayOutputStream()
-+                val buf = ByteArray(8192)
-+                var total = 0
-+                conn.inputStream.use { input ->
-+                    while (total < maxBytes) {
-+                        val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
-+                        if (read == -1) break
-+                        out.write(buf, 0, read)
-+                        total += read
++                if (conn.responseCode !in 200..299) return@runCatching null
++                val maxChars = 250_000
++                val html = conn.inputStream.bufferedReader().use { r ->
++                    val buf = CharArray(8192)
++                    val sb = StringBuilder()
++                    while (sb.length < maxChars) {
++                        val n = r.read(buf, 0, minOf(buf.size, maxChars - sb.length))
++                        if (n == -1) break
++                        sb.append(buf, 0, n)
 +                    }
++                    sb.toString()
 +                }
-+                out.toByteArray().takeIf { it.size >= 256 }
++                extractThumbnailFromHtml(validated.finalUrl, html)
 +            } finally {
 +                runCatching { conn.disconnect() }
 +            }
@@ -9262,11 +9504,14 @@ index 0000000..569fe94
 +        val patterns = listOf(
 +            Regex("<meta[^>]+property=[\"']og:image(?::secure_url|:url)?[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
 +            Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:image(?::secure_url|:url)?[\"']", RegexOption.IGNORE_CASE),
-+            Regex("<meta[^>]+name=[\"']twitter:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<meta[^>]+name=[\"']twitter:image(?::src)?[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<meta[^>]+itemprop=[\"']thumbnailUrl[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("<link[^>]+rel=[\"']image_src[\"'][^>]+href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
++            Regex("\"thumbnailUrl\"\s*:\s*\"(https?:[^\"]+)\"", RegexOption.IGNORE_CASE),
 +            Regex("<video[^>]+poster=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
 +        )
 +        for (rx in patterns) {
-+            val match = rx.find(html)?.groupValues?.getOrNull(1)?.replace("&amp;", "&")?.trim()
++            val match = rx.find(html)?.groupValues?.getOrNull(1)?.replace("&amp;", "&")?.replace("\\/", "/")?.trim()
 +            if (!match.isNullOrBlank()) {
 +                val resolved = runCatching { baseUri.resolve(match).toString() }.getOrNull()
 +                if (resolved != null && (resolved.startsWith("http://", true) || resolved.startsWith("https://", true))) {
