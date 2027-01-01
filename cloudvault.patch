@@ -9067,7 +9067,7 @@ index 0000000..f52ea59
 +}
 diff --git a/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 new file mode 100644
-index 0000000..23aa11e
+index 0000000..546e40d
 --- /dev/null
 +++ b/ui/src/jvmCommonMain/kotlin/com/drdisagree/teledrive/presentation/home/RemoteUrlUploader.kt
 @@ -0,0 +1,1040 @@
@@ -9507,7 +9507,7 @@ index 0000000..23aa11e
 +            Regex("<meta[^>]+name=[\"']twitter:image(?::src)?[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
 +            Regex("<meta[^>]+itemprop=[\"']thumbnailUrl[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
 +            Regex("<link[^>]+rel=[\"']image_src[\"'][^>]+href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
-+            Regex("\"thumbnailUrl\"\s*:\s*\"(https?:[^\"]+)\"", RegexOption.IGNORE_CASE),
++            Regex("""["']thumbnailUrl["']\s*:\s*["'](https?:[^"']+)["']""", RegexOption.IGNORE_CASE),
 +            Regex("<video[^>]+poster=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
 +        )
 +        for (rx in patterns) {
